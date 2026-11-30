@@ -525,3 +525,16 @@ test('an aborted restore stops with its reason and keeps the meeting out', async
 
   assert.ok(!fs.existsSync(path.join(context.notesDir, MEETING)))
 })
+
+test('a meeting folder renamed in Drive is still restored under its meetingId', async () => {
+  const context = await backedUpThenDeletedLocally()
+  folderOf(context.drive, MEETING).name = 'Weekly sync'
+
+  const [meeting] = await restorableMeetings(context)
+  const result = await restore(context)
+
+  assert.equal(meeting.id, MEETING)
+  assert.deepEqual(result, { restored: [MEETING] })
+  assert.ok(fs.existsSync(path.join(context.notesDir, MEETING, 'transcricao.md')))
+  assert.ok(context.manifest.meetings[MEETING])
+})
