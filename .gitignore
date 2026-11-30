@@ -1,3 +1,5 @@
 node_modules/
 dist/
 models/
+.env
+src/google-oauth.json
