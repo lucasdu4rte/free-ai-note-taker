@@ -80,6 +80,22 @@ export function acceleratorFromKey({ code, ctrlKey, metaKey, altKey, shiftKey })
   return [...modifiers.filter(Boolean), key].join('+')
 }
 
+export function isNewerVersion(candidate, current) {
+  const parts = (version) => version.replace(/^v/, '').split('.').map(Number)
+  const [a, b] = [parts(candidate), parts(current)]
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
+  }
+  return false
+}
+
+// A release only counts as an update for this Mac when it has a .dmg built for its processor.
+export function releaseUpdate(release, currentVersion, arch) {
+  const latest = release.tag_name.replace(/^v/, '')
+  const dmg = release.assets.find((asset) => asset.name.endsWith(`-${arch}.dmg`))
+  return { latest, available: Boolean(dmg) && isNewerVersion(latest, currentVersion), bytes: dmg?.size ?? 0, manual: true }
+}
+
 const megabytes = (bytes) => `${(bytes / 1e6).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 
 export const downloadSize = megabytes

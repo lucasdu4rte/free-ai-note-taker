@@ -1039,13 +1039,19 @@ function setUpdateResult(render) {
 }
 
 // note, when given, returns the text that replaces the "available" message.
+function downloadButtonText(update, size) {
+  if (update.manual) return t('update.openPage')
+  return size ? t('update.downloadSize', { size }) : t('update.download')
+}
+
 function showUpdateAvailable(update, note) {
   availableUpdate = update
   setUpdateResult(() => {
     const size = update.bytes ? downloadSize(update.bytes) : ''
+    const availableKey = update.manual ? 'update.availableManual' : 'update.available'
     if (note) showUpdateResult(note())
-    else showUpdateResult(t('update.available', { version: update.version, size: size ? ` (${size})` : '' }), 'ok')
-    $('#update-download').textContent = size ? t('update.downloadSize', { size }) : t('update.download')
+    else showUpdateResult(t(availableKey, { version: update.version, size: size ? ` (${size})` : '' }), 'ok')
+    $('#update-download').textContent = downloadButtonText(update, size)
   })
   $('#update-download').hidden = false
   $('#check-update').hidden = true
@@ -1063,6 +1069,7 @@ api.onUpdateAvailable((update) => showUpdateAvailable(update))
 api.onUpdateProgress(renderUpdateProgress)
 $('#update-cancel').onclick = () => api.cancelUpdate()
 $('#update-download').onclick = async () => {
+  if (availableUpdate.manual) return api.openReleasePage()
   $('#update-download').hidden = true
   $('#update-progress-row').hidden = false
   $('#update-progress-version').textContent = availableUpdate.version
@@ -1131,8 +1138,8 @@ $('#check-update').onclick = () =>
   withLoading($('#check-update'), async () => {
     setUpdateResult(() => showUpdateResult(t('update.searching'), 'busy'))
     try {
-      const { latest, available, bytes } = await api.checkForUpdate()
-      if (available) return showUpdateAvailable({ version: latest, bytes })
+      const { latest, available, bytes, manual } = await api.checkForUpdate()
+      if (available) return showUpdateAvailable({ version: latest, bytes, manual })
       setUpdateResult(() => showUpdateResult(t('update.latest', { version: latest }), 'ok'))
     } catch (error) {
       const message = errorText(error)

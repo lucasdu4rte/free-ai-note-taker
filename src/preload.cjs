@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('api', {
   cancelUpdate: () => ipcRenderer.send('update:cancel'),
   openSoundSettings: () => ipcRenderer.send('app:open-sound-settings'),
   installUpdate: () => ipcRenderer.send('update:install'),
+  openReleasePage: () => ipcRenderer.send('update:open-page'),
   onMeetingProgress: on('meeting:progress'),
   onToggleRecording: on('recording:toggle'),
   onMicMuted: on('recording:mic-muted'),
