@@ -4,11 +4,11 @@ import { MEETING_ID } from './pipeline.js'
 
 const isDirectory = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
 
-export function copyMeetingAtomically(fromDir, notesDir, id) {
+export async function copyMeetingAtomically(fromDir, notesDir, id) {
   const partDir = path.join(notesDir, `.${id}.part`)
-  fs.rmSync(partDir, { recursive: true, force: true })
-  fs.cpSync(fromDir, partDir, { recursive: true })
-  fs.renameSync(partDir, path.join(notesDir, id))
+  await fs.promises.rm(partDir, { recursive: true, force: true })
+  await fs.promises.cp(fromDir, partDir, { recursive: true })
+  await fs.promises.rename(partDir, path.join(notesDir, id))
 }
 
 export function findMeetingFolders(sourceDir) {
@@ -19,17 +19,17 @@ export function findMeetingFolders(sourceDir) {
     .map((name) => path.join(sourceDir, name))
 }
 
-export function importMeetings({ sourceDir, notesDir }) {
+export async function importMeetings({ sourceDir, notesDir }) {
   const result = { imported: [], existing: [] }
   if (path.resolve(sourceDir) === path.resolve(notesDir)) return result
-  fs.mkdirSync(notesDir, { recursive: true })
+  await fs.promises.mkdir(notesDir, { recursive: true })
   for (const folder of findMeetingFolders(sourceDir)) {
     const id = path.basename(folder)
     if (fs.existsSync(path.join(notesDir, id))) {
       result.existing.push(id)
       continue
     }
-    copyMeetingAtomically(folder, notesDir, id)
+    await copyMeetingAtomically(folder, notesDir, id)
     result.imported.push(id)
   }
   return result

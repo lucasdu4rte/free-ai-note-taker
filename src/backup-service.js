@@ -38,7 +38,7 @@ function throttledProgress(phase, emit) {
 
 async function importInto(notesDir, sourceDir) {
   try {
-    return importMeetings({ sourceDir, notesDir })
+    return await importMeetings({ sourceDir, notesDir })
   } catch (error) {
     console.error('Import failed:', error)
     throw new Error(t('import.failed', { error: error.message }))
