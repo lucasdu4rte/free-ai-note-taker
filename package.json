@@ -33,6 +33,7 @@
     },
     "mac": {
       "target": "dmg",
+      "identity": "-",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Gravar o áudio da reunião."
       }
