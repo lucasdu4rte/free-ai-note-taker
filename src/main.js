@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } fr
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
 import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
 import { testLlm } from './llm.js'
-import { parseSummary, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
+import { parseSummary, releaseUpdate, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
 import { HEADER_BYTES, SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from './wav.js'
 import { DEFAULT_MCP_PORT, httpCommand, isValidPort, mcpUrl, startMcpServer, wslCommand } from './mcp.js'
 
@@ -363,13 +363,38 @@ ipcMain.on('overlay:open-settings', () => focusMainWindow('settings:show'))
 // Updates come from this repo's GitHub Releases (latest.yml). A downloaded update installs when the app quits,
 // so it never cuts a recording short; the sidebar also offers to restart right away.
 // Downloads wait for the user: on a metered connection they may not want the installer's megabytes right now.
+// Squirrel.Mac installs an update only when it is signed with the same Apple Developer ID as the running app, and this
+// app is signed ad hoc. So on macOS the app checks the releases itself and sends the user to download the new .dmg.
+const installsUpdatesItself = process.platform !== 'darwin'
+const LATEST_RELEASE_PAGE = 'https://github.com/lucasdu4rte/free-ai-note-taker/releases/latest'
+const LATEST_RELEASE_API = 'https://api.github.com/repos/lucasdu4rte/free-ai-note-taker/releases/latest'
+
 let updateDownload = null
 const updateSummary = (info) => ({ version: info.version, bytes: info.files?.[0]?.size ?? 0 })
+const logUpdate = (level) => (message) => fs.appendFileSync(updateLogFile(), `${new Date().toISOString()} ${level} ${message}\n`)
+
+async function checkReleasePage() {
+  const response = await fetch(LATEST_RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } })
+  if (!response.ok) throw new Error(`${LATEST_RELEASE_API} answered HTTP ${response.status}`)
+  return releaseUpdate(await response.json(), app.getVersion(), process.arch)
+}
+
+async function checkWithUpdater() {
+  const result = await electronUpdater.autoUpdater.checkForUpdates()
+  const latest = result?.updateInfo.version ?? app.getVersion()
+  return { latest, available: latest !== app.getVersion(), bytes: result ? updateSummary(result.updateInfo).bytes : 0, manual: false }
+}
+
+function watchReleasePage() {
+  checkReleasePage()
+    .then(({ latest, available, bytes, manual }) => available && win.webContents.send('update:available', { version: latest, bytes, manual }))
+    .catch((error) => logUpdate('error')(error.stack ?? error.message))
+}
 
 function watchUpdates() {
+  if (!installsUpdatesItself) return watchReleasePage()
   const { autoUpdater } = electronUpdater
-  const logTo = (level) => (message) => fs.appendFileSync(updateLogFile(), `${new Date().toISOString()} ${level} ${message}\n`)
-  autoUpdater.logger = { info: logTo('info'), warn: logTo('warn'), error: logTo('error'), debug: () => {} }
+  autoUpdater.logger = { info: logUpdate('info'), warn: logUpdate('warn'), error: logUpdate('error'), debug: () => {} }
   autoUpdater.autoDownload = false
   autoUpdater.on('update-available', (info) => win.webContents.send('update:available', updateSummary(info)))
   autoUpdater.on('download-progress', ({ transferred, total, bytesPerSecond }) => win.webContents.send('update:progress', { transferred, total, bytesPerSecond }))
@@ -380,10 +405,16 @@ function watchUpdates() {
 
 ipcMain.handle('update:check', async () => {
   if (!app.isPackaged) throw new Error(t('error.updateOnlyInstalled'))
-  const result = await electronUpdater.autoUpdater.checkForUpdates()
-  const latest = result?.updateInfo.version ?? app.getVersion()
-  return { latest, available: latest !== app.getVersion(), bytes: result ? updateSummary(result.updateInfo).bytes : 0 }
+  try {
+    return await (installsUpdatesItself ? checkWithUpdater() : checkReleasePage())
+  } catch (error) {
+    // electron-updater's message carries the request URL, every response header and a stack trace.
+    logUpdate('error')(error.stack ?? error.message)
+    throw new Error(t('update.checkFailed'))
+  }
 })
+
+ipcMain.on('update:open-page', () => shell.openExternal(LATEST_RELEASE_PAGE))
 
 ipcMain.handle('update:download', async () => {
   if (updateDownload) return { cancelled: false }
@@ -394,7 +425,8 @@ ipcMain.handle('update:download', async () => {
     return { cancelled: false }
   } catch (error) {
     if (token.cancelled) return { cancelled: true }
-    throw error
+    logUpdate('error')(error.stack ?? error.message)
+    throw new Error(t('update.downloadError'))
   } finally {
     updateDownload = null
   }

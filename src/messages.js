@@ -174,6 +174,10 @@ export const MESSAGES = {
     'update.searching': 'Procurando…',
     'update.latest': '✓ Você já está na versão mais nova ({version}).',
     'update.waitIdle': 'Espere a gravação e o processamento terminarem',
+    'update.checkFailed': 'Não deu para procurar atualização agora. Confira a internet e tente de novo.',
+    'update.downloadError': 'confira a internet e tente de novo.',
+    'update.openPage': 'Abrir página de download',
+    'update.availableManual': '↓ A versão {version} está disponível{size}. Baixe o .dmg e instale por cima desta.',
     'progress.amount': '{done} de {total}',
     'progress.left': 'faltam {left}',
 
@@ -392,6 +396,10 @@ export const MESSAGES = {
     'update.searching': 'Checking…',
     'update.latest': '✓ You are on the latest version ({version}).',
     'update.waitIdle': 'Wait for the recording and the processing to finish',
+    'update.checkFailed': 'Could not check for updates right now. Check your internet connection and try again.',
+    'update.downloadError': 'check your internet connection and try again.',
+    'update.openPage': 'Open download page',
+    'update.availableManual': '↓ Version {version} is available{size}. Download the .dmg and install it over this one.',
     'progress.amount': '{done} of {total}',
     'progress.left': '{left} left',
 

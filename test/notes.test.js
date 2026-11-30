@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STEPS, acceleratorFromKey, downloadProgressText, parseSummary, parseTranscript, stepStates, summaryPreview, shortcutLabel, toggleTask } from '../src/notes.js'
+import { STEPS, acceleratorFromKey, downloadProgressText, isNewerVersion, parseSummary, parseTranscript, releaseUpdate, stepStates, summaryPreview, shortcutLabel, toggleTask } from '../src/notes.js'
 
 const SUMMARY = `# Planejamento da sprint 42
 
@@ -69,4 +69,20 @@ test('shortcuts are labelled the way each system shows them', () => {
 test('the update progress says how much was downloaded, how much is left and how fast', () => {
   assert.equal(downloadProgressText({ transferred: 12_300_000, total: 85_000_000, bytesPerSecond: 2_000_000 }), '12,3 MB de 85,0 MB · faltam 72,7 MB · 2,0 MB/s · ~37 s')
   assert.equal(downloadProgressText({ transferred: 0, total: 85_000_000, bytesPerSecond: 0 }), '0,0 MB de 85,0 MB · faltam 85,0 MB')
+})
+
+test('versions compare by number, not as text', () => {
+  assert.ok(isNewerVersion('0.14.10', '0.14.9'))
+  assert.ok(isNewerVersion('v1.0.0', '0.99.99'))
+  assert.ok(!isNewerVersion('0.14.3', '0.14.3'))
+  assert.ok(!isNewerVersion('0.14.2', '0.14.3'))
+})
+
+test('a release is an update for this Mac only when it is newer and has a .dmg for its processor', () => {
+  const release = (tag, ...names) => ({ tag_name: tag, assets: names.map((name) => ({ name, size: 123 })) })
+
+  assert.deepEqual(releaseUpdate(release('v0.15.0', 'Free.AI.Note.Taker-0.15.0-arm64.dmg'), '0.14.3', 'arm64'), { latest: '0.15.0', available: true, bytes: 123, manual: true })
+  assert.equal(releaseUpdate(release('v0.15.0', 'Free-AI-Note-Taker-Setup-0.15.0.exe', 'latest.yml'), '0.14.3', 'arm64').available, false)
+  assert.equal(releaseUpdate(release('v0.15.0', 'Free.AI.Note.Taker-0.15.0-arm64.dmg'), '0.14.3', 'x64').available, false)
+  assert.equal(releaseUpdate(release('v0.14.3', 'Free.AI.Note.Taker-0.14.3-arm64.dmg'), '0.14.3', 'arm64').available, false)
 })
