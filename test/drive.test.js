@@ -1,0 +1,238 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createDrive } from '../src/drive.js'
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder'
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'drive-test-'))
+}
+
+function fileOfSize(bytes) {
+  const filePath = path.join(tempDir(), 'audio.wav')
+  fs.writeFileSync(filePath, Buffer.alloc(bytes, 7))
+  return filePath
+}
+
+function driveFor(server, options = {}) {
+  return createDrive({ getAccessToken: async () => 'token', baseUrl: server.url, ...options })
+}
+
+test('small files go up as one multipart request', async () => {
+  const requests = []
+  const server = await fakeApi(async (req, res) => {
+    requests.push({ method: req.method, url: req.url, type: req.headers['content-type'], body: await readBody(req) })
+    json(res, 200, { id: 'f1', name: 'a.md' })
+  })
+  const filePath = path.join(tempDir(), 'a.md')
+  fs.writeFileSync(filePath, 'hello drive')
+
+  const file = await driveFor(server).upload({ filePath, name: 'a.md', parentId: 'folder1' })
+
+  assert.equal(file.id, 'f1')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].method, 'POST')
+  assert.match(requests[0].url, /^\/upload\/drive\/v3\/files\?.*uploadType=multipart/)
+  assert.match(requests[0].type, /^multipart\/related; boundary=/)
+  assert.ok(requests[0].body.includes('"name":"a.md"'))
+  assert.ok(requests[0].body.includes('"parents":["folder1"]'))
+  assert.ok(requests[0].body.includes('hello drive'))
+})
+
+test('large files go up in 8 MB chunks', async () => {
+  const puts = []
+  const server = await fakeApi(async (req, res) => {
+    if (req.method === 'POST') {
+      await readBody(req)
+      res.writeHead(200, { Location: `${server.url}/session/1` }).end()
+      return
+    }
+    const body = await readBody(req)
+    puts.push({ range: req.headers['content-range'], length: body.length })
+    if (puts.length < 3) return res.writeHead(308, { Range: `bytes=0-${puts.length * 262144 - 1}` }).end()
+    json(res, 200, { id: 'big', name: 'audio.wav' })
+  })
+  const progress = []
+
+  const file = await driveFor(server, { chunkBytes: 256 * 1024 }).upload({
+    filePath: fileOfSize(614400),
+    name: 'audio.wav',
+    parentId: 'folder1',
+    onProgress: (fraction) => progress.push(fraction)
+  })
+
+  assert.equal(file.id, 'big')
+  assert.deepEqual(puts.map((put) => put.range), [
+    'bytes 0-262143/614400',
+    'bytes 262144-524287/614400',
+    'bytes 524288-614399/614400'
+  ])
+  assert.deepEqual(puts.map((put) => put.length), [262144, 262144, 90112])
+  assert.equal(progress.at(-1), 1)
+  assert.ok(progress.every((fraction) => fraction >= 0 && fraction <= 1))
+})
+
+test('a resumable upload retries a chunk after a 5xx', async () => {
+  const puts = []
+  let created = 0
+  const server = await fakeApi(async (req, res) => {
+    if (req.method === 'POST') {
+      await readBody(req)
+      created++
+      res.writeHead(200, { Location: `${server.url}/session/1` }).end()
+      return
+    }
+    await readBody(req)
+    const range = req.headers['content-range']
+    puts.push(range)
+    if (puts.length === 1) return res.writeHead(308, { Range: 'bytes=0-262143' }).end()
+    if (puts.length === 2) return res.writeHead(503).end()
+    if (range === 'bytes */614400') return res.writeHead(308, { Range: 'bytes=0-262143' }).end()
+    if (range.startsWith('bytes 262144-524287')) return res.writeHead(308, { Range: 'bytes=0-524287' }).end()
+    json(res, 200, { id: 'big' })
+  })
+
+  const file = await driveFor(server, { chunkBytes: 256 * 1024 }).upload({
+    filePath: fileOfSize(614400),
+    name: 'audio.wav',
+    parentId: 'folder1'
+  })
+
+  assert.equal(file.id, 'big')
+  assert.equal(created, 1)
+  assert.deepEqual(puts, [
+    'bytes 0-262143/614400',
+    'bytes 262144-524287/614400',
+    'bytes */614400',
+    'bytes 262144-524287/614400',
+    'bytes 524288-614399/614400'
+  ])
+})
+
+test('updating a file patches it instead of creating another', async () => {
+  const requests = []
+  const server = await fakeApi(async (req, res) => {
+    requests.push({ method: req.method, url: req.url })
+    await readBody(req)
+    json(res, 200, { id: 'existing' })
+  })
+  const filePath = path.join(tempDir(), 'a.md')
+  fs.writeFileSync(filePath, 'v2')
+
+  await driveFor(server).upload({ filePath, name: 'a.md', parentId: 'folder1', fileId: 'existing' })
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].method, 'PATCH')
+  assert.match(requests[0].url, /^\/upload\/drive\/v3\/files\/existing\?/)
+})
+
+test('queries follow nextPageToken', async () => {
+  const urls = []
+  const server = await fakeApi(async (req, res) => {
+    urls.push(new URL(req.url, server.url))
+    if (!urls.at(-1).searchParams.get('pageToken')) return json(res, 200, { files: [{ id: 'a' }], nextPageToken: 'next' })
+    json(res, 200, { files: [{ id: 'b' }] })
+  })
+
+  const files = await driveFor(server).findFiles("name = 'x'")
+
+  assert.deepEqual(files.map((file) => file.id), ['a', 'b'])
+  assert.equal(urls[0].searchParams.get('q'), "name = 'x'")
+  assert.equal(urls[1].searchParams.get('pageToken'), 'next')
+})
+
+test('downloads stream to disk', async () => {
+  const server = await fakeApi((req, res) => {
+    assert.equal(req.url, '/drive/v3/files/f1?alt=media')
+    res.writeHead(200, { 'Content-Length': 11 }).end('hello drive')
+  })
+  const destPath = path.join(tempDir(), 'out.md')
+  const progress = []
+
+  await driveFor(server).download('f1', destPath, (fraction) => progress.push(fraction))
+
+  assert.equal(fs.readFileSync(destPath, 'utf8'), 'hello drive')
+  assert.equal(progress.at(-1), 1)
+})
+
+test('removing a missing file is not an error', async () => {
+  const server = await fakeApi((req, res) => json(res, 404, { error: { message: 'not found' } }))
+
+  await driveFor(server).remove('gone')
+})
+
+test('a 401 asks for a fresh token once and retries', async () => {
+  const tokens = []
+  const server = await fakeApi((req, res) => {
+    tokens.push(req.headers.authorization)
+    if (req.headers.authorization === 'Bearer stale') return json(res, 401, { error: { message: 'expired' } })
+    json(res, 200, { user: { emailAddress: 'me@example.com' } })
+  })
+  const calls = []
+  const drive = createDrive({
+    baseUrl: server.url,
+    getAccessToken: async ({ force } = {}) => {
+      calls.push(Boolean(force))
+      return force ? 'fresh' : 'stale'
+    }
+  })
+
+  assert.equal(await drive.accountEmail(), 'me@example.com')
+  assert.deepEqual(tokens, ['Bearer stale', 'Bearer fresh'])
+  assert.deepEqual(calls, [false, true])
+})
+
+test('a second 401 throws an error carrying the status', async () => {
+  const server = await fakeApi((req, res) => json(res, 401, { error: { message: 'nope' } }))
+
+  await assert.rejects(driveFor(server).accountEmail(), (error) => error.status === 401)
+})
+
+test('folders are created with the folder mime type and app properties', async () => {
+  let body
+  const server = await fakeApi(async (req, res) => {
+    body = JSON.parse(await readBody(req))
+    json(res, 200, { id: 'folder', name: body.name })
+  })
+
+  const folder = await driveFor(server).createFolder({ name: '2026-01-01 10-00-00', parentId: 'root1', appProperties: { meetingId: 'x' } })
+
+  assert.equal(folder.id, 'folder')
+  assert.deepEqual(body, { name: '2026-01-01 10-00-00', mimeType: FOLDER_MIME, parents: ['root1'], appProperties: { meetingId: 'x' } })
+})
+
+test('app properties are patched on the file', async () => {
+  let request
+  const server = await fakeApi(async (req, res) => {
+    request = { method: req.method, url: req.url, body: JSON.parse(await readBody(req)) }
+    json(res, 200, { id: 'f1' })
+  })
+
+  await driveFor(server).updateAppProperties('f1', { hash: 'abc' })
+
+  assert.equal(request.method, 'PATCH')
+  assert.match(request.url, /^\/drive\/v3\/files\/f1/)
+  assert.deepEqual(request.body, { appProperties: { hash: 'abc' } })
+})
+
+function json(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
+}
+
+async function fakeApi(handler) {
+  const server = http.createServer(handler)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  server.unref()
+  server.url = `http://127.0.0.1:${server.address().port}`
+  return server
+}
+
+async function readBody(req) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  return Buffer.concat(chunks).toString('utf8')
+}
