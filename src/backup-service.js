@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { backupRound, createScheduler, createSerialQueue, loadManifest, rememberDeleted, restorableMeetings, restoreMeetings, saveManifest } from './backup.js'
-import { createDrive } from './drive.js'
-import { revokeToken, signIn, tokenProvider } from './google-auth.js'
+import { createDrive as createGoogleDrive } from './drive.js'
+import { revokeToken as revokeGoogleToken, signIn as signInWithGoogle, tokenProvider } from './google-auth.js'
 import { t } from './i18n.js'
 import { importMeetings } from './meeting-import.js'
 import { MEETING_ID } from './pipeline.js'
@@ -91,7 +91,19 @@ export function createBackupService(options) {
 
 // Everything that touches the manifest or the meetings folder runs through one queue: a restore and an import of the
 // same meeting share its `.<id>.part` folder, and a backup round must not read a meeting while it is being written.
-function createAvailableService({ credentials, notesDir, userDataDir, skipIds, encrypt, decrypt, openBrowser, emit }) {
+function createAvailableService({
+  credentials,
+  notesDir,
+  userDataDir,
+  skipIds,
+  encrypt,
+  decrypt,
+  openBrowser,
+  emit,
+  signIn = signInWithGoogle,
+  createDrive = createGoogleDrive,
+  revokeToken = revokeGoogleToken,
+}) {
   const accountFile = path.join(userDataDir, 'google-drive.json')
   const manifestFile = path.join(userDataDir, 'drive-backup.json')
   const enqueue = createSerialQueue()
