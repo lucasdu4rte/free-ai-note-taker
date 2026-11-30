@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { backupRound, changedFiles, emptyManifest, ensureRoot, loadManifest, rememberDeleted, restorableMeetings, restoreMeetings, saveManifest } from '../src/backup.js'
+import { backupRound, changedFiles, createScheduler, createSerialQueue, emptyManifest, ensureRoot, loadManifest, rememberDeleted, restorableMeetings, restoreMeetings, saveManifest } from '../src/backup.js'
 
 const MEETING = '2026-11-30 14-02-11'
 const APP_PROPERTIES = { app: 'free-ai-note-taker', role: 'root' }
@@ -537,4 +537,157 @@ test('a meeting folder renamed in Drive is still restored under its meetingId', 
   assert.deepEqual(result, { restored: [MEETING] })
   assert.ok(fs.existsSync(path.join(context.notesDir, MEETING, 'transcricao.md')))
   assert.ok(context.manifest.meetings[MEETING])
+})
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((resolveWith, rejectWith) => {
+    resolve = resolveWith
+    reject = rejectWith
+  })
+  return { promise, resolve, reject }
+}
+
+function countingScheduler(roundBody = () => {}) {
+  const signals = []
+  const scheduler = createScheduler({
+    delayMs: 10,
+    run: (signal) => {
+      signals.push(signal)
+      return roundBody(signal, signals.length)
+    },
+  })
+  return { scheduler, signals }
+}
+
+test('requests close together run one round', async () => {
+  const { scheduler, signals } = countingScheduler()
+
+  scheduler.request()
+  await pause(5)
+  scheduler.request()
+  scheduler.request()
+  await pause(40)
+
+  assert.equal(signals.length, 1)
+})
+
+test('requests during a round run one more round after it', async () => {
+  const firstRound = deferred()
+  const { scheduler, signals } = countingScheduler((_signal, round) => (round === 1 ? firstRound.promise : undefined))
+
+  scheduler.request()
+  await pause(20)
+  scheduler.request()
+  scheduler.request()
+  await pause(30)
+  assert.equal(signals.length, 1)
+
+  firstRound.resolve()
+  await pause(40)
+
+  assert.equal(signals.length, 2)
+})
+
+test('the scheduler stops after a reconnect error', async () => {
+  const { scheduler, signals } = countingScheduler(() => {
+    throw Object.assign(new Error('token revoked'), { code: 'reconnect' })
+  })
+
+  scheduler.request()
+  await pause(30)
+  scheduler.request()
+  await pause(30)
+  assert.equal(signals.length, 1)
+
+  scheduler.start()
+  scheduler.request()
+  await pause(30)
+
+  assert.equal(signals.length, 2)
+})
+
+test('other round errors do not stop the scheduler', async () => {
+  const { scheduler, signals } = countingScheduler(() => {
+    throw new Error('network down')
+  })
+
+  scheduler.request()
+  await pause(30)
+  scheduler.request()
+  await pause(30)
+
+  assert.equal(signals.length, 2)
+})
+
+test('cancel aborts the round in progress and drops the queued one', async () => {
+  const { scheduler, signals } = countingScheduler((signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+
+  scheduler.request()
+  await pause(20)
+  scheduler.request()
+  scheduler.cancel()
+  await pause(40)
+
+  assert.equal(signals.length, 1)
+  assert.ok(signals[0].aborted)
+})
+
+test('stop aborts the round and ignores requests until start', async () => {
+  const { scheduler, signals } = countingScheduler((signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+
+  scheduler.request()
+  await pause(20)
+  scheduler.stop()
+  scheduler.request()
+  await pause(30)
+
+  assert.ok(signals[0].aborted)
+  assert.equal(signals.length, 1)
+})
+
+test('a stopped scheduler drops the request still waiting for its delay', async () => {
+  const { scheduler, signals } = countingScheduler()
+
+  scheduler.request()
+  scheduler.stop()
+  await pause(30)
+
+  assert.equal(signals.length, 0)
+})
+
+test('the serial queue runs one task at a time, even after a failure', async () => {
+  const enqueue = createSerialQueue()
+  const events = []
+  const firstTask = deferred()
+
+  const first = enqueue(async () => {
+    events.push('first start')
+    await firstTask.promise
+    events.push('first end')
+  })
+  const second = enqueue(async () => {
+    events.push('second start')
+    throw new Error('second failed')
+  })
+  const third = enqueue(async () => {
+    events.push('third start')
+    return 'third result'
+  })
+  await pause(10)
+  assert.deepEqual(events, ['first start'])
+
+  firstTask.resolve()
+
+  await first
+  await assert.rejects(second, { message: 'second failed' })
+  assert.equal(await third, 'third result')
+  assert.deepEqual(events, ['first start', 'first end', 'second start', 'third start'])
 })

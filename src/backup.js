@@ -259,3 +259,61 @@ export async function restoreMeetings({ drive, manifest, notesDir, ids, onProgre
   }
   return { restored }
 }
+
+export function createScheduler({ delayMs = 5000, run }) {
+  let timer = null
+  let round = null
+  let anotherRoundWanted = false
+  let stopped = false
+
+  function request() {
+    if (stopped) return
+    if (round) {
+      anotherRoundWanted = true
+      return
+    }
+    clearTimeout(timer)
+    timer = setTimeout(runRound, delayMs)
+  }
+
+  async function runRound() {
+    timer = null
+    round = new AbortController()
+    try {
+      await run(round.signal)
+    } catch (error) {
+      if (error?.code === 'reconnect') stopped = true
+    }
+    round = null
+    if (!anotherRoundWanted) return
+    anotherRoundWanted = false
+    request()
+  }
+
+  function cancel() {
+    clearTimeout(timer)
+    timer = null
+    anotherRoundWanted = false
+    round?.abort()
+  }
+
+  function stop() {
+    stopped = true
+    cancel()
+  }
+
+  function start() {
+    stopped = false
+  }
+
+  return { request, cancel, start, stop }
+}
+
+export function createSerialQueue() {
+  let tail = Promise.resolve()
+  return function enqueue(task) {
+    const result = tail.then(task)
+    tail = result.catch(() => {})
+    return result
+  }
+}

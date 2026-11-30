@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, desktopCapturer, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, utilityProcess } from 'electron'
+import { app, BrowserWindow, Menu, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, utilityProcess } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +10,8 @@ import { testLlm } from './llm.js'
 import { parseSummary, releaseUpdate, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
 import { HEADER_BYTES, SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from './wav.js'
 import { DEFAULT_MCP_PORT, httpCommand, isValidPort, mcpUrl, startMcpServer, wslCommand } from './mcp.js'
+import { createBackupService } from './backup-service.js'
+import { oauthCredentials } from './google-auth.js'
 
 // Chromium's network stack honours the Windows proxy/PAC settings that corporate networks rely on.
 globalThis.fetch = net.fetch
@@ -84,6 +86,7 @@ let overlay
 let overlayState = { phase: 'hidden' }
 let overlayCollapsed = false
 let recording = null
+let backup = null
 
 function createOverlay() {
   const { workArea } = screen.getPrimaryDisplay()
@@ -217,6 +220,7 @@ ipcMain.handle('meeting:process', async (event, id, from) => {
   processing.set(id, controller)
   try {
     await processMeeting(meetingDir(id), await loadSettings(), modelsDir(), report, from, transcribeInWorker, controller.signal)
+    backup.request()
     return { cancelled: false }
   } catch (error) {
     if (controller.signal.aborted) return { cancelled: true }
@@ -240,6 +244,12 @@ function readMeetingText(id) {
 
 ipcMain.handle('meetings:list', listMeetings)
 
+const thenBackUp = (handler) => async (...args) => {
+  const result = await handler(...args)
+  backup.request()
+  return result
+}
+
 ipcMain.on('meeting:menu', (event, id, canDelete, locked) => {
   const choose = (action) => () => event.sender.send('meeting:menu-action', id, action)
   Menu.buildFromTemplate([
@@ -259,40 +269,74 @@ ipcMain.handle('meeting:read', (_event, id) => {
   }
 })
 
-ipcMain.handle('meeting:summary-language', (_event, id, choice) => {
+ipcMain.handle('meeting:summary-language', thenBackUp((_event, id, choice) => {
   if (!isMeetingSummaryLanguage(choice)) throw new Error(t('error.invalidLanguage', { language: choice }))
   const file = path.join(meetingDir(id), FILES.summaryLanguage)
   if (!choice) return fs.rmSync(file, { force: true })
   fs.writeFileSync(file, choice)
-})
+}))
 
-ipcMain.handle('meeting:toggle-task', (_event, id, index, done) => {
+ipcMain.handle('meeting:toggle-task', thenBackUp((_event, id, index, done) => {
   const file = path.join(meetingDir(id), FILES.summary)
   fs.writeFileSync(file, toggleTask(fs.readFileSync(file, 'utf8'), index, done))
-})
+}))
 
 // The rename lives in its own file so reprocessing, which rewrites the summary, keeps the name the user chose.
-ipcMain.handle('meeting:rename', (_event, id, title) => {
+ipcMain.handle('meeting:rename', thenBackUp((_event, id, title) => {
   const file = path.join(meetingDir(id), FILES.title)
   const name = String(title).replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LENGTH)
   if (!name) return fs.rmSync(file, { force: true })
   fs.writeFileSync(file, name)
-})
+}))
 
-ipcMain.handle('meeting:delete', (_event, id) => {
+ipcMain.handle('meeting:delete', async (_event, id) => {
   if (id === recording?.id) throw new Error(t('error.stopBeforeDeleting'))
   if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error(t('error.meetingLocked'))
-  return shell.trashItem(meetingDir(id))
+  await shell.trashItem(meetingDir(id))
+  backup.rememberDeleted(id)
 })
 
-ipcMain.handle('meeting:lock', (_event, id, locked) => {
+ipcMain.handle('meeting:lock', thenBackUp((_event, id, locked) => {
   if (typeof locked !== 'boolean') throw new Error(t('error.invalidLock'))
   const file = path.join(meetingDir(id), FILES.lock)
   if (locked) fs.writeFileSync(file, 'Protegida contra exclusão no app.\n')
   else fs.rmSync(file, { force: true })
-})
+}))
 
 ipcMain.handle('meeting:open', (_event, id) => shell.openPath(meetingDir(id)))
+
+const meetingsInUse = () => new Set([recording?.id, ...processing.keys()].filter(Boolean))
+
+function sendToMainWindow(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}
+
+function startBackupService() {
+  return createBackupService({
+    credentials: oauthCredentials({ file: path.join(import.meta.dirname, 'google-oauth.json') }),
+    notesDir,
+    userDataDir: app.getPath('userData'),
+    skipIds: meetingsInUse,
+    encrypt: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),
+    decrypt: async (stored) => (await safeStorage.decryptStringAsync(Buffer.from(stored, 'base64'))).result,
+    openBrowser: (url) => shell.openExternal(url),
+    emit: sendToMainWindow,
+  })
+}
+
+ipcMain.handle('backup:status', () => backup.status())
+ipcMain.handle('backup:connect', () => backup.connect())
+ipcMain.handle('backup:disconnect', () => backup.disconnect())
+ipcMain.handle('backup:set-audio', (_event, includeAudio) => backup.setIncludeAudio(includeAudio))
+ipcMain.handle('backup:run', () => backup.run())
+ipcMain.on('backup:cancel', () => backup.cancel())
+ipcMain.handle('backup:restorable', () => backup.restorable())
+ipcMain.handle('backup:restore', (_event, ids) => backup.restore(ids))
+ipcMain.handle('meetings:import', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+  if (canceled || !filePaths.length) return null
+  return backup.importFolder(filePaths[0])
+})
 ipcMain.handle('settings:get', loadSettings)
 ipcMain.handle('app:version', () => app.getVersion())
 ipcMain.handle('settings:save', (_event, settings) => saveSettings(settings))
@@ -482,6 +526,7 @@ app.whenReady().then(() => {
 
   registerShortcut(readIfExists(shortcutFile())?.trim() || DEFAULT_SHORTCUT)
   mcpStarting = applyMcpConfig(loadMcpConfig())
+  backup = startBackupService()
 })
 
 let shortcut = null

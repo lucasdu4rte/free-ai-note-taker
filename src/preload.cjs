@@ -50,6 +50,20 @@ contextBridge.exposeInMainWorld('api', {
   onToggleRecording: on('recording:toggle'),
   onMicMuted: on('recording:mic-muted'),
   onShowSettings: on('settings:show'),
+  importMeetings: () => ipcRenderer.invoke('meetings:import'),
+
+  backup: {
+    status: () => ipcRenderer.invoke('backup:status'),
+    connect: () => ipcRenderer.invoke('backup:connect'),
+    disconnect: () => ipcRenderer.invoke('backup:disconnect'),
+    setAudio: (includeAudio) => ipcRenderer.invoke('backup:set-audio', includeAudio),
+    run: () => ipcRenderer.invoke('backup:run'),
+    cancel: () => ipcRenderer.send('backup:cancel'),
+    restorable: () => ipcRenderer.invoke('backup:restorable'),
+    restore: (ids) => ipcRenderer.invoke('backup:restore', ids),
+    onProgress: on('backup:progress'),
+    onChanged: on('backup:changed'),
+  },
 
   overlay: {
     getState: () => ipcRenderer.invoke('overlay:get-state'),
