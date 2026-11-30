@@ -36,6 +36,7 @@ export async function ensureRoot(drive, manifest) {
   const roots = await drive.findFiles(ROOT_QUERY)
   const known = roots.find((root) => root.id === manifest.rootFolderId)
   const root = known ?? roots[0] ?? (await drive.createFolder({ name: ROOT_FOLDER_NAME, parentId: 'root', appProperties: { app: APP_ID, role: 'root' } }))
+  if (manifest.rootFolderId && manifest.rootFolderId !== root.id) manifest.meetings = {}
   manifest.rootFolderId = root.id
   return root.id
 }
@@ -104,7 +105,7 @@ async function ensureMeetingFolder(drive, manifest, id, entry) {
   }
   entry.folderId = existing.id
   const children = await drive.findFiles(childrenQuery(existing.id))
-  for (const child of children) entry.files[child.name] = { fileId: child.id }
+  for (const child of children) entry.files[child.name] = { fileId: child.id, md5: child.md5Checksum, size: Number(child.size) }
   return false
 }
 
@@ -135,12 +136,10 @@ async function uploadFile({ drive, dir, entry, name, report, signal }) {
   const { size, mtimeMs } = fs.statSync(filePath)
   const md5 = await md5Of(filePath)
   report(name, 0)
-  const uploaded = await drive.upload({
-    filePath,
-    name,
-    parentId: entry.folderId,
-    fileId: entry.files[name]?.fileId,
-    onProgress: (fraction) => report(name, fraction),
+  const send = (fileId) => drive.upload({ filePath, name, parentId: entry.folderId, fileId, onProgress: (fraction) => report(name, fraction) })
+  const uploaded = await send(entry.files[name]?.fileId).catch((error) => {
+    if (error.status !== 404 || !entry.files[name]) throw error
+    return send(undefined)
   })
   entry.files[name] = { fileId: uploaded.id, size, mtimeMs, md5 }
 }

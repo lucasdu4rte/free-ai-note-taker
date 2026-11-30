@@ -55,12 +55,14 @@ function fakeDrive() {
     },
     async updateAppProperties(fileId, appProperties) {
       const item = items.get(fileId)
+      if (!item) throw Object.assign(new Error('not found'), { status: 404 })
       item.appProperties = { ...item.appProperties, ...appProperties }
     },
     async upload({ filePath, name, parentId, fileId, onProgress }) {
       if (failOnce.delete(name)) throw Object.assign(new Error('network down'), { status: 503 })
       const content = fs.readFileSync(filePath)
       const md5Checksum = crypto.createHash('md5').update(content).digest('hex')
+      if (fileId && !items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
       const id = fileId ?? `id${nextId++}`
       const previous = items.get(id)
       items.set(id, { id, name, parentId: previous?.parentId ?? parentId, md5Checksum, size: String(content.length) })
@@ -69,6 +71,7 @@ function fakeDrive() {
       return { id, name, md5Checksum }
     },
     async remove(fileId) {
+      if (!items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
       removals.push(items.get(fileId).name)
       items.delete(fileId)
     },
@@ -261,10 +264,40 @@ test('an existing Drive folder is reused and its files are updated, not duplicat
   const folder = folderOf(drive, MEETING)
   const before = drive.namesIn(folder.id).length
 
+  drive.uploads.length = 0
   await round(drive, notesDir, emptyManifest())
 
+  assert.deepEqual(drive.uploads, [])
   assert.equal(drive.namesIn(folder.id).length, before)
   assert.equal([...drive.items.values()].filter((item) => item.folder && item.appProperties.meetingId).length, 1)
+})
+
+test('a root folder deleted on Drive gets every meeting backed up again into the new root', async () => {
+  const { notesDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  const oldRootId = manifest.rootFolderId
+  drive.items.clear()
+
+  await round(drive, notesDir, manifest)
+
+  const newRoot = rootOf(drive)
+  assert.notEqual(newRoot.id, oldRootId)
+  assert.equal(manifest.rootFolderId, newRoot.id)
+  assert.equal(folderOf(drive, MEETING).parentId, newRoot.id)
+  assert.deepEqual(drive.namesIn(folderOf(drive, MEETING).id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+})
+
+test('a file deleted on Drive is created again instead of failing the round', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  drive.items.delete(manifest.meetings[MEETING].files['resumo.md'].fileId)
+
+  fs.writeFileSync(path.join(meetingDir, 'resumo.md'), '# Weekly sync\n\nchanged\n')
+  await round(drive, notesDir, manifest)
+
+  const folder = folderOf(drive, MEETING)
+  assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.equal(folder.appProperties.complete, 'true')
 })
 
 test('the title is cut to fit the 124 byte appProperties limit without splitting a character', async () => {
