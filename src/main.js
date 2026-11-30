@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import electronUpdater from 'electron-updater'
 import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } from './presets.js'
-import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
+import { FILES, MEETING_ID, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
 import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
 import { testLlm } from './llm.js'
 import { parseSummary, releaseUpdate, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
@@ -14,7 +14,6 @@ import { DEFAULT_MCP_PORT, httpCommand, isValidPort, mcpUrl, startMcpServer, wsl
 // Chromium's network stack honours the Windows proxy/PAC settings that corporate networks rely on.
 globalThis.fetch = net.fetch
 
-const MEETING_ID = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/
 // Ctrl+Shift+R would steal the browsers' hard-reload shortcut system-wide.
 const DEFAULT_SHORTCUT = 'CommandOrControl+Alt+R'
 const OVERLAY_SIZE = { width: 640, height: 112, bottomMargin: 24 }

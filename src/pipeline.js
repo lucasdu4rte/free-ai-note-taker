@@ -9,6 +9,8 @@ import { encodeWav, repairWavHeader } from './wav.js'
 import { STEPS } from './notes.js'
 import { isContentLanguage, t } from './i18n.js'
 
+export const MEETING_ID = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/
+
 export const FILES = {
   audio: 'audio.wav',
   rawTranscript: 'transcricao-bruta.md',
