@@ -80,6 +80,12 @@ export function acceleratorFromKey({ code, ctrlKey, metaKey, altKey, shiftKey })
   return [...modifiers.filter(Boolean), key].join('+')
 }
 
+// A mic the system has switched off (a MacBook's built-in one with the lid closed) delivers exact zeros;
+// even a quiet room with noise suppression stays above this.
+const DIGITAL_SILENCE_LEVEL = 1e-6
+
+export const isDigitalSilence = (samples) => samples.length > 0 && samples.every((sample) => Math.abs(sample) < DIGITAL_SILENCE_LEVEL)
+
 export function isNewerVersion(candidate, current) {
   const parts = (version) => version.replace(/^v/, '').split('.').map(Number)
   const [a, b] = [parts(candidate), parts(current)]

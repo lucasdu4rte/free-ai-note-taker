@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STEPS, acceleratorFromKey, downloadProgressText, isNewerVersion, parseSummary, parseTranscript, releaseUpdate, stepStates, summaryPreview, shortcutLabel, toggleTask } from '../src/notes.js'
+import { STEPS, acceleratorFromKey, downloadProgressText, isDigitalSilence, isNewerVersion, parseSummary, parseTranscript, releaseUpdate, stepStates, summaryPreview, shortcutLabel, toggleTask } from '../src/notes.js'
 
 const SUMMARY = `# Planejamento da sprint 42
 
@@ -85,4 +85,10 @@ test('a release is an update for this Mac only when it is newer and has a .dmg f
   assert.equal(releaseUpdate(release('v0.15.0', 'Free-AI-Note-Taker-Setup-0.15.0.exe', 'latest.yml'), '0.14.3', 'arm64').available, false)
   assert.equal(releaseUpdate(release('v0.15.0', 'Free.AI.Note.Taker-0.15.0-arm64.dmg'), '0.14.3', 'x64').available, false)
   assert.equal(releaseUpdate(release('v0.14.3', 'Free.AI.Note.Taker-0.14.3-arm64.dmg'), '0.14.3', 'arm64').available, false)
+})
+
+test('a microphone the system switched off sends digital silence, unlike a quiet room', () => {
+  assert.ok(isDigitalSilence(new Float32Array(16000)))
+  assert.ok(!isDigitalSilence(Float32Array.from({ length: 16000 }, (_, i) => (i % 2 ? 0.0004 : -0.0004))))
+  assert.ok(!isDigitalSilence(new Float32Array(0)))
 })
