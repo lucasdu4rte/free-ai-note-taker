@@ -28,6 +28,8 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 
 As chaves de API ficam criptografadas pelo sistema (DPAPI no Windows, Keychain no macOS). O Parakeet v3 entende 25 idiomas europeus, português incluso, e detecta o idioma sozinho.
 
+**Idiomas:** nas configurações dá para escolher o idioma do app (ou deixar igual ao do sistema; hoje há português e inglês), o idioma do áudio e o do resumo. O idioma do áudio é opcional e vale para os serviços na nuvem: o Parakeet sempre detecta sozinho. O resumo pode sair no idioma da reunião (automático) ou num idioma fixo, e cada reunião pode ter o seu: trocar na tela da reunião refaz só o resumo.
+
 **Combinação 100% grátis e offline:** transcrição Local + resumo com Ollama. Instale o [Ollama](https://ollama.com) (o instalador não pede admin), rode `ollama pull gemma3:4b` e escolha "Ollama" nas configurações. Para reuniões longas, aumente o "Context length" nas configurações do Ollama (o padrão corta textos grandes).
 
 ## Desenvolvimento

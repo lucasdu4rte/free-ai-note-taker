@@ -118,6 +118,11 @@
       .segmented { flex-shrink: 0; align-self: flex-start; display: inline-flex; gap: 2px; margin: 0 20px 12px; padding: 2px; border-radius: 8px; background: var(--group); }
       .seg { min-height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
       .seg.on { background: var(--seg-on); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
+      .meeting-tools { flex-shrink: 0; display: flex; align-items: center; gap: 12px; margin: 0 20px 12px; }
+      .meeting-tools .segmented { margin: 0; }
+      .summary-language { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+      .summary-language .combo { flex: 0 0 220px; color: var(--text); }
+      .combo-trigger:disabled { opacity: 0.6; cursor: default; }
       .panel { flex-grow: 1; min-height: 0; overflow-y: auto; padding: 0 20px 20px; display: flex; flex-direction: column; gap: 12px; }
       .card { padding: 12px 14px; border-radius: 10px; background: var(--group); }
       .card h2 { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -201,7 +206,7 @@
   </head>
   <body>
     <div class="app">
-      <nav class="side" aria-label="Seções">
+      <nav class="side" aria-label="Seções" data-i18n-aria-label="nav.sections">
         <button id="record" class="record">
           <span class="rec-dot" aria-hidden="true"></span>
           <span id="record-label">Gravar</span>
@@ -209,12 +214,12 @@
         </button>
         <button class="nav on" data-view="meetings">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path></svg>
-          Reuniões
+          <span data-i18n="nav.meetings">Reuniões</span>
           <span id="count" class="count"></span>
         </button>
         <button class="nav" data-view="settings">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"></path></svg>
-          Configurações
+          <span data-i18n="nav.settings">Configurações</span>
         </button>
         <span class="grow"></span>
         <div class="status">
@@ -226,21 +231,21 @@
 
       <div id="view-meetings" class="view">
         <div class="list-pane">
-          <div class="search"><input type="search" id="search" placeholder="Buscar" aria-label="Buscar reuniões" /></div>
+          <div class="search"><input type="search" id="search" placeholder="Buscar" aria-label="Buscar reuniões" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.label" /></div>
           <div id="meetings" class="list"></div>
         </div>
         <div class="detail">
-          <p id="no-meeting" class="empty">Nenhuma reunião ainda. Clique em Gravar quando a chamada começar.</p>
+          <p id="no-meeting" class="empty" data-i18n="meetings.empty">Nenhuma reunião ainda. Clique em Gravar quando a chamada começar.</p>
           <article id="meeting" hidden>
             <header class="detail-head">
               <div class="grow">
-                <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Clique para renomear"></h1>
+                <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Clique para renomear" data-i18n-title="meeting.renameHint"></h1>
                 <p id="meta" class="muted"></p>
               </div>
               <button id="copy" class="icon-btn" aria-label="Copiar resumo" title="Copiar resumo">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="14" height="14" rx="2"></rect><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"></path></svg>
               </button>
-              <button id="open-folder" class="icon-btn" aria-label="Abrir pasta" title="Abrir pasta">
+              <button id="open-folder" class="icon-btn" aria-label="Abrir pasta" title="Abrir pasta" data-i18n-aria-label="meeting.openFolder" data-i18n-title="meeting.openFolder">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>
               </button>
               <button id="lock" class="icon-btn" aria-pressed="false" aria-label="Proteger contra exclusão" title="Proteger contra exclusão">
@@ -250,16 +255,19 @@
               <button id="delete" class="icon-btn" aria-label="Excluir reunião" title="Excluir reunião">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"></path></svg>
               </button>
-              <button id="process" class="icon-btn" aria-label="Revisar e resumir de novo" title="Revisar e resumir de novo">
+              <button id="process" class="icon-btn" aria-label="Revisar e resumir de novo" title="Revisar e resumir de novo" data-i18n-aria-label="meeting.reprocess" data-i18n-title="meeting.reprocess">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path></svg>
               </button>
             </header>
             <p id="meeting-status" class="status-line" role="status"></p>
-            <ol id="steps" class="group steps" aria-label="Etapas do processamento" hidden></ol>
-            <audio id="player" controls preload="metadata" aria-label="Áudio da reunião" hidden></audio>
-            <div class="segmented" role="tablist" aria-label="Conteúdo da reunião">
-              <button id="tab-summary" class="seg on" role="tab" aria-selected="true" aria-controls="panel-summary">Resumo</button>
-              <button id="tab-transcript" class="seg" role="tab" aria-selected="false" aria-controls="panel-transcript">Transcrição</button>
+            <ol id="steps" class="group steps" aria-label="Etapas do processamento" data-i18n-aria-label="meeting.steps" hidden></ol>
+            <audio id="player" controls preload="metadata" aria-label="Áudio da reunião" data-i18n-aria-label="meeting.audio" hidden></audio>
+            <div class="meeting-tools">
+              <div class="segmented" role="tablist" aria-label="Conteúdo da reunião" data-i18n-aria-label="meeting.content">
+                <button id="tab-summary" class="seg on" role="tab" aria-selected="true" aria-controls="panel-summary" data-i18n="tab.summary">Resumo</button>
+                <button id="tab-transcript" class="seg" role="tab" aria-selected="false" aria-controls="panel-transcript" data-i18n="tab.transcript">Transcrição</button>
+              </div>
+              <div class="summary-language"><span data-i18n="summaryLanguage.label">Idioma do resumo</span><select id="meeting-summary-language" aria-label="Idioma do resumo" data-i18n-aria-label="summaryLanguage.label"></select></div>
             </div>
             <div id="panel-summary" class="panel" role="tabpanel" aria-labelledby="tab-summary"></div>
             <div id="panel-transcript" class="panel" role="tabpanel" aria-labelledby="tab-transcript" hidden></div>
@@ -270,72 +278,77 @@
       <div id="view-settings" class="view settings" hidden>
         <form id="settings-form" class="settings-body">
           <header class="settings-head">
-            <h1>Configurações</h1>
+            <h1 data-i18n="settings.title">Configurações</h1>
             <span id="save-state" class="save-state" role="status" hidden></span>
           </header>
           <section data-section="transcription">
-            <h2>Transcrição</h2>
+            <h2 data-i18n="settings.transcription">Transcrição</h2>
             <div class="group">
-              <div class="setting"><span>Provider</span><select name="provider"></select></div>
-              <label class="setting cloud"><span>Chave de API</span><span class="secret"><input type="password" name="apiKey" autocomplete="off" spellcheck="false" /><button type="button" class="reveal" data-action="reveal" aria-label="Mostrar chave" aria-pressed="false" title="Mostrar chave"><svg class="eye" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-off" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.2 3.2"></path><path d="M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"></path><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path><path d="m2 2 20 20"></path></svg></button></span></label>
-              <label class="setting cloud"><span>Modelo</span><input name="model" /></label>
-              <label class="setting cloud"><span>URL base</span><input name="baseURL" /></label>
-              <div class="setting"><span>Testar<small class="test-result">Grava 5 s do seu microfone e transcreve com o provider escolhido</small></span><button type="button" class="test-btn" data-action="test">Testar</button></div>
+              <div class="setting"><span data-i18n="field.provider">Provider</span><select name="provider"></select></div>
+              <label class="setting cloud"><span data-i18n="field.apiKey">Chave de API</span><span class="secret"><input type="password" name="apiKey" autocomplete="off" spellcheck="false" /><button type="button" class="reveal" data-action="reveal" aria-label="Mostrar chave" aria-pressed="false" title="Mostrar chave" data-i18n-aria-label="key.show" data-i18n-title="key.show"><svg class="eye" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-off" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.2 3.2"></path><path d="M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"></path><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path><path d="m2 2 20 20"></path></svg></button></span></label>
+              <label class="setting cloud"><span data-i18n="field.model">Modelo</span><input name="model" /></label>
+              <label class="setting cloud"><span data-i18n="field.baseURL">URL base</span><input name="baseURL" /></label>
+              <div class="setting"><span data-i18n="audioLanguage.label">Idioma do áudio<small id="audio-language-hint"></small></span><select name="language"></select></div>
+              <div class="setting"><span data-i18n="action.test">Testar<small class="test-result" data-i18n="test.micHint">Grava 5 s do seu microfone e transcreve com o provider escolhido</small></span><button type="button" class="test-btn" data-action="test" data-i18n="action.test">Testar</button></div>
             </div>
             <input type="hidden" name="mode" />
           </section>
           <section>
-            <h2>Revisão e resumo</h2>
+            <h2 data-i18n="settings.llm">Revisão e resumo</h2>
+            <div class="group">
+              <div class="setting"><span data-i18n="summaryLanguage.label">Idioma do resumo<small data-i18n="summaryLanguage.hint">Dá para trocar em cada reunião</small></span><select id="summary-language"></select></div>
+            </div>
             <div id="llm-groups" class="groups"></div>
-            <button type="button" id="add-llm" class="add-btn">+ Adicionar fallback</button>
-            <p class="hint">Se a IA principal falhar (fora do ar, limite de uso ou sem resposta no tempo limite), o fallback seguinte assume o resto da reunião.</p>
+            <button type="button" id="add-llm" class="add-btn" data-i18n="llm.addFallback">+ Adicionar fallback</button>
+            <p class="hint" data-i18n="llm.fallbackHint">Se a IA principal falhar (fora do ar, limite de uso ou sem resposta no tempo limite), o fallback seguinte assume o resto da reunião.</p>
           </section>
           <section>
-            <h2>Gravação</h2>
+            <h2 data-i18n="settings.recording">Gravação</h2>
             <div class="group">
-              <div class="setting"><span>Atalho para gravar e parar<small id="shortcut-hint">Funciona com qualquer janela em foco</small></span><kbd id="shortcut-setting">indisponível</kbd><button type="button" id="change-shortcut" class="test-btn">Alterar</button></div>
-              <div class="setting"><span>Microfone<small id="mic-hint">Escolha o mesmo microfone que você usa na reunião</small></span><select id="mic-device" aria-label="Microfone"></select></div>
-              <div id="output-row" class="setting" hidden><span>Som do PC<small id="output-hint"></small></span><button type="button" id="open-sound-settings" class="test-btn">Abrir som do Windows</button></div>
+              <div class="setting"><span data-i18n="shortcut.label">Atalho para gravar e parar<small id="shortcut-hint">Funciona com qualquer janela em foco</small></span><kbd id="shortcut-setting"></kbd><button type="button" id="change-shortcut" class="test-btn" data-i18n="shortcut.change">Alterar</button></div>
+              <div class="setting"><span data-i18n="mic.label">Microfone<small id="mic-hint">Escolha o mesmo microfone que você usa na reunião</small></span><select id="mic-device" aria-label="Microfone" data-i18n-aria-label="mic.label"></select></div>
+              <div id="output-row" class="setting" hidden><span data-i18n="output.label">Som do PC<small id="output-hint"></small></span><button type="button" id="open-sound-settings" class="test-btn" data-i18n="output.open">Abrir som do Windows</button></div>
             </div>
           </section>
           <section>
-            <h2>Aparência</h2>
+            <h2 data-i18n="settings.appearance">Aparência</h2>
             <div class="group">
-              <div class="setting"><span>Opacidade do flutuante<small>Quanto o fundo da barra de gravação cobre o que está atrás</small></span><output id="overlay-opacity-value" class="version"></output><input type="range" id="overlay-opacity" class="range" min="30" max="100" step="5" aria-label="Opacidade do flutuante" /></div>
-              <div class="setting"><span>Tema</span><select id="theme"><option value="system">Automático (igual ao sistema)</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div>
+              <div class="setting"><span data-i18n="uiLanguage.label">Idioma do app<small data-i18n="uiLanguage.hint">Menus, botões e mensagens</small></span><select id="ui-language"></select></div>
+              <div class="setting"><span data-i18n="opacity.label">Opacidade do flutuante<small data-i18n="opacity.hint">Quanto o fundo da barra de gravação cobre o que está atrás</small></span><output id="overlay-opacity-value" class="version"></output><input type="range" id="overlay-opacity" class="range" min="30" max="100" step="5" aria-label="Opacidade do flutuante" data-i18n-aria-label="opacity.label" /></div>
+              <div class="setting"><span data-i18n="theme.label">Tema</span><select id="theme"><option value="system" data-i18n="theme.system">Automático (igual ao sistema)</option><option value="light" data-i18n="theme.light">Claro</option><option value="dark" data-i18n="theme.dark">Escuro</option></select></div>
             </div>
           </section>
           <section>
-            <h2>Conectar MCP</h2>
+            <h2 data-i18n="settings.mcp">Conectar MCP</h2>
             <div class="group">
-              <label class="setting"><span>Ligar servidor MCP<small id="mcp-result" role="status"></small></span><input type="checkbox" id="mcp-enabled" class="switch" role="switch" /></label>
-              <div class="setting mcp-option"><span>Reiniciar servidor<small>Use se um app de IA parou de ver as reuniões</small></span><button type="button" id="mcp-restart" class="test-btn">Reiniciar</button></div>
-              <label class="setting mcp-option"><span>Porta<small>A padrão é 47615. Troque se outro programa já usa essa</small></span><input type="number" id="mcp-port" class="port" min="1024" max="65535" /></label>
-              <div class="setting command-row mcp-option"><span>Endereço<small>Para qualquer app que aceite MCP por HTTP</small></span><button type="button" class="test-btn" data-copy="mcp-url">Copiar</button><code id="mcp-url"></code></div>
+              <label class="setting"><span data-i18n="mcp.enable">Ligar servidor MCP<small id="mcp-result" role="status"></small></span><input type="checkbox" id="mcp-enabled" class="switch" role="switch" /></label>
+              <div class="setting mcp-option"><span data-i18n="mcp.restart">Reiniciar servidor<small data-i18n="mcp.restartHint">Use se um app de IA parou de ver as reuniões</small></span><button type="button" id="mcp-restart" class="test-btn" data-i18n="mcp.restartButton">Reiniciar</button></div>
+              <label class="setting mcp-option"><span data-i18n="mcp.port">Porta<small data-i18n="mcp.portHint">A padrão é 47615. Troque se outro programa já usa essa</small></span><input type="number" id="mcp-port" class="port" min="1024" max="65535" /></label>
+              <div class="setting command-row mcp-option"><span data-i18n="mcp.address">Endereço<small data-i18n="mcp.addressHint">Para qualquer app que aceite MCP por HTTP</small></span><button type="button" class="test-btn" data-copy="mcp-url" data-i18n="action.copy">Copiar</button><code id="mcp-url"></code></div>
             </div>
             <div class="group mcp-option">
-              <div class="setting command-row"><span>Claude Code<small>Cole uma vez no terminal. Depois basta o app estar aberto</small></span><button type="button" class="test-btn" data-copy="mcp-http-command">Copiar</button><code id="mcp-http-command"></code></div>
-              <div id="mcp-wsl-row" class="setting command-row"><span>Claude Code no WSL<small>Cole uma vez no terminal do WSL</small></span><button type="button" class="test-btn" data-copy="mcp-wsl-command">Copiar</button><code id="mcp-wsl-command"></code></div>
+              <div class="setting command-row"><span>Claude Code<small data-i18n="mcp.claudeHint">Cole uma vez no terminal. Depois basta o app estar aberto</small></span><button type="button" class="test-btn" data-copy="mcp-http-command" data-i18n="action.copy">Copiar</button><code id="mcp-http-command"></code></div>
+              <div id="mcp-wsl-row" class="setting command-row"><span data-i18n="mcp.wsl">Claude Code no WSL<small data-i18n="mcp.wslHint">Cole uma vez no terminal do WSL</small></span><button type="button" class="test-btn" data-copy="mcp-wsl-command" data-i18n="action.copy">Copiar</button><code id="mcp-wsl-command"></code></div>
             </div>
           </section>
           <section>
-            <h2>Sobre</h2>
+            <h2 data-i18n="settings.about">Sobre</h2>
             <div class="group">
-              <div class="setting"><span>Versão instalada<small id="update-result" role="status">O app avisa quando sair uma versão nova, e você escolhe quando baixar</small></span><span id="app-version" class="version"></span><button type="button" id="check-update" class="test-btn">Procurar atualização</button><button type="button" id="update-download" class="test-btn" hidden>Baixar</button><button type="button" id="update-install" class="test-btn" hidden>Reiniciar e atualizar</button></div>
-              <div id="update-progress-row" class="setting" hidden><span>Baixando a versão <span id="update-progress-version"></span><small id="update-progress-text"></small></span><progress id="update-progress" max="1" value="0" aria-label="Progresso do download"></progress><button type="button" id="update-cancel" class="test-btn">Cancelar</button></div>
+              <div class="setting"><span data-i18n="update.version">Versão instalada<small id="update-result" role="status"></small></span><span id="app-version" class="version"></span><button type="button" id="check-update" class="test-btn" data-i18n="update.check">Procurar atualização</button><button type="button" id="update-download" class="test-btn" hidden></button><button type="button" id="update-install" class="test-btn" data-i18n="update.install" hidden>Reiniciar e atualizar</button></div>
+              <div id="update-progress-row" class="setting" hidden><span><span data-i18n="update.downloading">Baixando a versão</span> <span id="update-progress-version"></span><small id="update-progress-text"></small></span><progress id="update-progress" max="1" value="0" aria-label="Progresso do download" data-i18n-aria-label="update.progress"></progress><button type="button" id="update-cancel" class="test-btn" data-i18n="action.cancel">Cancelar</button></div>
             </div>
           </section>
-          <p class="hint">As chaves ficam criptografadas pelo sistema. As mudanças são salvas sozinhas.</p>
+          <p class="hint" data-i18n="settings.footer">As chaves ficam criptografadas pelo sistema. As mudanças são salvas sozinhas.</p>
         </form>
         <template id="llm-template">
           <div class="group" role="group" data-section="llm">
             <div class="setting"><span class="llm-title"></span><button type="button" class="icon-btn" data-action="remove" aria-label="Remover fallback" title="Remover fallback"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button></div>
-            <div class="setting"><span>Provider</span><select name="provider"></select></div>
-            <label class="setting"><span>Chave de API<small>Não precisa para o Ollama</small></span><span class="secret"><input type="password" name="apiKey" autocomplete="off" spellcheck="false" /><button type="button" class="reveal" data-action="reveal" aria-label="Mostrar chave" aria-pressed="false" title="Mostrar chave"><svg class="eye" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-off" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.2 3.2"></path><path d="M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"></path><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path><path d="m2 2 20 20"></path></svg></button></span></label>
-            <div class="setting"><span>Modelo<small class="model-hint" hidden></small></span><input name="model" aria-label="Modelo" /><select class="model-picker" aria-label="Modelo do Ollama"></select></div>
-            <label class="setting"><span>URL base</span><input name="baseURL" /></label>
-            <div class="setting"><span>Tempo limite<small>Quanto esperar por cada resposta da IA</small></span><select name="timeoutSeconds"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="0">Ilimitado</option></select></div>
-            <div class="setting"><span>Testar<small class="test-result">Manda uma mensagem curta para a IA e espera a resposta</small></span><button type="button" class="test-btn" data-action="test">Testar</button></div>
+            <div class="setting"><span data-i18n="field.provider">Provider</span><select name="provider"></select></div>
+            <label class="setting"><span data-i18n="field.apiKey">Chave de API<small data-i18n="llm.apiKeyHint">Não precisa para o Ollama</small></span><span class="secret"><input type="password" name="apiKey" autocomplete="off" spellcheck="false" /><button type="button" class="reveal" data-action="reveal" aria-label="Mostrar chave" aria-pressed="false" title="Mostrar chave" data-i18n-aria-label="key.show" data-i18n-title="key.show"><svg class="eye" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-off" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.2 3.2"></path><path d="M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"></path><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path><path d="m2 2 20 20"></path></svg></button></span></label>
+            <div class="setting"><span data-i18n="field.model">Modelo<small class="model-hint" hidden></small></span><input name="model" aria-label="Modelo" data-i18n-aria-label="field.model" /><select class="model-picker" aria-label="Modelo do Ollama" data-i18n-aria-label="llm.ollamaModel"></select></div>
+            <label class="setting"><span data-i18n="field.baseURL">URL base</span><input name="baseURL" /></label>
+            <div class="setting"><span data-i18n="timeout.label">Tempo limite<small data-i18n="timeout.hint">Quanto esperar por cada resposta da IA</small></span><select name="timeoutSeconds"><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="0" data-i18n="timeout.unlimited">Ilimitado</option></select></div>
+            <div class="setting"><span data-i18n="action.test">Testar<small class="test-result" data-i18n="test.llmHint">Manda uma mensagem curta para a IA e espera a resposta</small></span><button type="button" class="test-btn" data-action="test" data-i18n="action.test">Testar</button></div>
           </div>
         </template>
       </div>

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import sherpa from 'sherpa-onnx-node'
 import { LOCAL_ASR_MODELS, downloadFile, ensureModels } from '../src/models.js'
-import { FILES, completedSteps, formatTime, processMeeting, testTranscription } from '../src/pipeline.js'
+import { FILES, completedSteps, formatTime, isMeetingSummaryLanguage, processMeeting, summaryLanguageFor, testTranscription } from '../src/pipeline.js'
 import { STEPS } from '../src/notes.js'
 import { groupSegments, speechSegments, transcribeLocal } from '../src/transcribe.js'
 import { cleanTranscript, completeWithFallback, postJson, splitIntoBlocks, summarize, testLlm, withRequestLimits } from '../src/llm.js'
@@ -194,6 +194,57 @@ test('the connection test transcribes the bundled sample and checks the AI', asy
   assert.equal(await testTranscription(provider, MODELS_DIR), 'bom dia pessoal')
   assert.equal(await testLlm(provider), 'OK')
   server.close()
+})
+
+test('the chosen audio language goes to the transcription API and to audio sent to a chat model', async () => {
+  const bodies = []
+  const server = await fakeApi(async (req, res) => {
+    bodies.push(await readBody(req))
+    if (req.url === '/audio/transcriptions') return res.end(JSON.stringify({ text: 'good morning' }))
+    res.end(JSON.stringify({ choices: [{ message: { content: 'good morning' } }] }))
+  })
+  const provider = { provider: 'custom', baseURL: server.url, apiKey: '', model: 'm', language: 'en' }
+
+  await testTranscription({ ...provider, mode: 'transcriptions' }, MODELS_DIR)
+  await testTranscription({ ...provider, mode: 'chat-audio' }, MODELS_DIR)
+  await testTranscription({ ...provider, mode: 'transcriptions', language: '' }, MODELS_DIR)
+
+  assert.match(bodies[0], /name="language"\r\n\r\nen\r\n/)
+  assert.match(JSON.parse(bodies[1]).messages[0].content[0].text, /em inglês/)
+  assert.doesNotMatch(bodies[2], /name="language"/)
+  server.close()
+})
+
+test('the summary follows the meeting language, the settings, or the meeting own choice', async () => {
+  const prompts = []
+  const server = await fakeApi(async (req, res) => {
+    prompts.push(JSON.parse(await readBody(req)).messages[0].content)
+    res.end(JSON.stringify({ choices: [{ message: { content: '## Summary\nShort.' } }] }))
+  })
+  const provider = { provider: 'custom', baseURL: server.url, apiKey: '', model: 'm' }
+  const dir = tmp()
+  fs.writeFileSync(path.join(dir, FILES.transcript), '[00:01] good morning')
+  const summaryPromptOf = async (settingsLanguage, meetingChoice) => {
+    if (meetingChoice) fs.writeFileSync(path.join(dir, FILES.summaryLanguage), meetingChoice)
+    else fs.rmSync(path.join(dir, FILES.summaryLanguage), { force: true })
+    await processMeeting(dir, { transcription: provider, llm: provider, llmFallbacks: [], summaryLanguage: settingsLanguage }, MODELS_DIR, () => {}, 'summarize')
+    return prompts.at(-1)
+  }
+
+  assert.match(await summaryPromptOf('', undefined), /no idioma da reunião, inclusive os títulos/)
+  assert.match(await summaryPromptOf('en', undefined), /em inglês, inclusive os títulos/)
+  assert.match(await summaryPromptOf('en', 'es'), /em espanhol/)
+  assert.match(await summaryPromptOf('en', 'auto'), /no idioma da reunião/)
+  server.close()
+})
+
+test('a meeting choice of summary language is a language, auto or empty', () => {
+  assert.equal(summaryLanguageFor('', 'de'), 'de')
+  assert.equal(summaryLanguageFor('auto', 'de'), '')
+  assert.equal(summaryLanguageFor('ja', 'de'), 'ja')
+  assert.equal(summaryLanguageFor('klingon', ''), '')
+  assert.ok(['', 'auto', 'pt'].every(isMeetingSummaryLanguage))
+  assert.ok(!['klingon', 'auto ', undefined].some(isMeetingSummaryLanguage))
 })
 
 test('summaries can be written by Claude through the Anthropic API', async () => {

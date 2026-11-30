@@ -2,6 +2,7 @@ import os from 'node:os'
 import sherpa from 'sherpa-onnx-node'
 import { SAMPLE_RATE, encodeWav } from './wav.js'
 import { chat, postJson } from './llm.js'
+import { isContentLanguage, languageName, t } from './i18n.js'
 
 const VAD_WINDOW = 512
 // Each chunk becomes a ~9.6 MB WAV: under OpenAI's 25 MB upload limit and Gemini's 20 MB inline request limit.
@@ -55,7 +56,7 @@ export async function transcribeLocal(segments, models, onStatus) {
   })
   const lines = []
   for (const [i, segment] of segments.entries()) {
-    onStatus(`Transcrevendo (local) ${i + 1}/${segments.length}`)
+    onStatus(t('status.transcribingLocal', { i: i + 1, n: segments.length }))
     const stream = recognizer.createStream()
     stream.acceptWaveform({ samples: segment.samples, sampleRate: SAMPLE_RATE })
     const { text } = await recognizer.decodeAsync(stream)
@@ -68,7 +69,7 @@ export async function transcribeCloud(segments, config, onStatus) {
   const chunks = groupSegments(segments, CLOUD_CHUNK_SECONDS)
   const lines = []
   for (const [i, chunk] of chunks.entries()) {
-    onStatus(`Transcrevendo (nuvem) ${i + 1}/${chunks.length}`)
+    onStatus(t('status.transcribingCloud', { i: i + 1, n: chunks.length }))
     const wav = encodeWav(chunk.samples)
     const text = config.mode === 'chat-audio' ? await transcribeWithChat(wav, config) : await transcribeWithApi(wav, config)
     if (text.trim()) lines.push({ start: chunk.start, text: text.trim() })
@@ -102,6 +103,7 @@ async function transcribeWithApi(wav, config) {
   const form = new FormData()
   form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
   form.append('model', config.model)
+  if (isContentLanguage(config.language)) form.append('language', config.language)
   const data = await postJson(`${config.baseURL}/audio/transcriptions`, config.apiKey, form, config)
   return data.text
 }
@@ -111,9 +113,14 @@ function transcribeWithChat(wav, config) {
     {
       role: 'user',
       content: [
-        { type: 'text', text: 'Transcreva este áudio literalmente, no idioma falado. Responda apenas com a transcrição.' },
+        { type: 'text', text: transcriptionPrompt(config.language) },
         { type: 'input_audio', input_audio: { data: wav.toString('base64'), format: 'wav' } },
       ],
     },
   ])
+}
+
+export function transcriptionPrompt(language) {
+  const spoken = isContentLanguage(language) ? `O áudio está em ${languageName(language, 'pt-BR')}; transcreva nesse idioma.` : 'Transcreva no idioma falado.'
+  return `Transcreva este áudio literalmente. ${spoken} Responda apenas com a transcrição.`
 }

@@ -1,3 +1,6 @@
+import { setLocale, t } from './i18n.js'
+import { translateStatic } from './i18n-dom.js'
+
 const { overlay } = window.api
 const $ = (id) => document.getElementById(id)
 const BARS = 20
@@ -21,8 +24,8 @@ const VIEWS = {
     $('ball-wrap').hidden = !collapsed
     if (collapsed) return show()
     show('chips', 'badge', 'wave', 'sources', 'timer', 'stop')
-    $('chip-llm').textContent = `Resumo by ${current.llm}`
-    const label = current.micMuted ? 'Desmutar microfone' : 'Mutar microfone'
+    $('chip-llm').textContent = t('overlay.summaryBy', { llm: current.llm })
+    const label = t(current.micMuted ? 'overlay.unmute' : 'overlay.mute')
     $('mic').setAttribute('aria-pressed', String(current.micMuted))
     $('mic').setAttribute('aria-label', label)
     $('mic').title = label
@@ -51,6 +54,15 @@ function render(next) {
 }
 
 overlay.onState(render)
+
+function applyLanguage(locale) {
+  setLocale(locale)
+  document.documentElement.lang = locale
+  translateStatic(document)
+  render(state)
+}
+
+overlay.onLanguage(applyLanguage)
 const applyOpacity = (percent) => document.documentElement.style.setProperty('--opacity', percent / 100)
 overlay.onOpacity(applyOpacity)
 // Mirrored equalizer: bars rise from the center, with a little jitter so steady speech still looks alive.
@@ -95,4 +107,5 @@ $('mic').onclick = () => overlay.toggleMic()
 $('chip-llm').onclick = () => overlay.openSettings()
 
 applyOpacity(await overlay.getOpacity())
-render(await overlay.getState())
+state = await overlay.getState()
+applyLanguage((await overlay.uiLanguage()).locale)

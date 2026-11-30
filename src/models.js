@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { t } from './i18n.js'
 
 const PARAKEET_V3 = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/'
 
@@ -26,7 +27,7 @@ export async function ensureModels(dir, names, onStatus = () => {}) {
     const file = path.join(dir, path.basename(url))
     paths[name] = file
     if (fs.existsSync(file)) continue
-    await downloadFile(url, file, (pct) => onStatus(`Baixando modelo ${path.basename(file)}: ${pct}%`))
+    await downloadFile(url, file, (percent) => onStatus(t('status.downloadingModel', { file: path.basename(file), percent })))
   }
   return paths
 }
@@ -45,7 +46,7 @@ export async function downloadFile(url, file, onProgress, attempt = 1) {
 
 async function download(url, file, onProgress) {
   const res = await fetch(url)
-  if (!res.ok) throw Object.assign(new Error(`Falha ao baixar ${url}: HTTP ${res.status}`), { status: res.status })
+  if (!res.ok) throw Object.assign(new Error(t('error.download', { url, status: res.status })), { status: res.status })
   const total = Number(res.headers.get('content-length'))
   let received = 0
   let lastPct = -1

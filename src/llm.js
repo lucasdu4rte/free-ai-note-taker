@@ -1,11 +1,15 @@
 import { completeWithClaude } from './anthropic.js'
+import { isContentLanguage, languageName, t } from './i18n.js'
 
 const CLEANUP_PROMPT = `Você recebe um trecho de transcrição automática de uma reunião, com marcações de tempo [mm:ss].
 Corrija pontuação, maiúsculas, palavras reconhecidas errado (pelo contexto) e remova vícios de linguagem e repetições.
 Não resuma, não acrescente nada e não mude o sentido. Mantenha as marcações de tempo e o idioma original.
 Responda apenas com o texto corrigido.`
 
-const SUMMARY_PROMPT = `Você escreve atas de reunião. A partir da transcrição, escreva em Markdown, no idioma da reunião:
+const summaryLanguageInstruction = (language) => (isContentLanguage(language) ? `em ${languageName(language, 'pt-BR')}` : 'no idioma da reunião')
+
+// The Portuguese headings below are only a template, so the model is told to write them in the summary's language too.
+export const summaryPrompt = (language) => `Você escreve atas de reunião. A partir da transcrição, escreva em Markdown, ${summaryLanguageInstruction(language)}, inclusive os títulos das seções:
 
 # Título curto da reunião (até 6 palavras)
 
@@ -38,19 +42,21 @@ export async function cleanTranscript(transcript, complete, onStatus) {
   const blocks = splitIntoBlocks(transcript, CLEANUP_BLOCK_CHARS)
   const cleaned = []
   for (const [i, block] of blocks.entries()) {
-    cleaned.push(await complete(CLEANUP_PROMPT, block, `Revisando o texto ${i + 1}/${blocks.length}`, onStatus))
+    cleaned.push(await complete(CLEANUP_PROMPT, block, t('status.cleaning', { i: i + 1, n: blocks.length }), onStatus))
   }
   return cleaned.join('\n')
 }
 
-export async function summarize(transcript, complete, onStatus) {
+// language '' writes the summary in the language spoken in the meeting.
+export async function summarize(transcript, complete, onStatus, language = '') {
+  const prompt = summaryPrompt(language)
   const blocks = splitIntoBlocks(transcript, SUMMARY_BLOCK_CHARS)
-  if (blocks.length <= 1) return complete(SUMMARY_PROMPT, transcript, 'Gerando o resumo', onStatus)
+  if (blocks.length <= 1) return complete(prompt, transcript, t('status.summarizing'), onStatus)
   const notes = []
   for (const [i, block] of blocks.entries()) {
-    notes.push(await complete(NOTES_PROMPT, block, `Resumindo a parte ${i + 1}/${blocks.length}`, onStatus))
+    notes.push(await complete(NOTES_PROMPT, block, t('status.summarizingPart', { i: i + 1, n: blocks.length }), onStatus))
   }
-  return complete(SUMMARY_PROMPT, notes.join('\n\n'), 'Juntando o resumo', onStatus)
+  return complete(prompt, notes.join('\n\n'), t('status.joiningSummary'), onStatus)
 }
 
 // The meeting stays on the service that answered, so a service that is down is not tried again for every block.
@@ -123,7 +129,7 @@ export async function postJson(url, apiKey, body, { retries = MAX_RETRIES, timeo
   const res = await fetch(url, { method: 'POST', headers, body, signal: abort }).catch((error) => {
     signal?.throwIfAborted()
     if (!timeout?.aborted) throw error
-    throw new Error(`${new URL(url).host} não respondeu em ${timeoutMs / 1000} s.`)
+    throw new Error(t('error.noResponse', { host: new URL(url).host, seconds: timeoutMs / 1000 }))
   })
   const data = await res.json().catch(() => null)
   if (res.ok) return data
@@ -136,7 +142,7 @@ export async function postJson(url, apiKey, body, { retries = MAX_RETRIES, timeo
     return postJson(url, apiKey, body, { retries: retries - 1, timeoutMs, signal })
   }
   const detail = data?.error?.message ?? data?.[0]?.error?.message ?? JSON.stringify(data)
-  throw new Error(`${new URL(url).host} respondeu HTTP ${res.status}: ${detail}`)
+  throw new Error(t('error.http', { host: new URL(url).host, status: res.status, detail }))
 }
 
 function sleep(ms, signal) {

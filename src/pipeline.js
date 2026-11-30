@@ -7,6 +7,7 @@ import { speechSegments, transcribeCloud, transcribeLocal } from './transcribe.j
 import { cleanTranscript, completeWithFallback, summarize, withTestLimits } from './llm.js'
 import { encodeWav, repairWavHeader } from './wav.js'
 import { STEPS } from './notes.js'
+import { isContentLanguage, t } from './i18n.js'
 
 export const FILES = {
   audio: 'audio.wav',
@@ -15,6 +16,16 @@ export const FILES = {
   summary: 'resumo.md',
   title: 'titulo.txt',
   lock: 'protegida.txt',
+  summaryLanguage: 'idioma-do-resumo.txt',
+}
+
+// A meeting's own choice: a language code, 'auto' for the language spoken, or '' to follow the settings.
+export const isMeetingSummaryLanguage = (choice) => choice === '' || choice === 'auto' || isContentLanguage(choice)
+
+export function summaryLanguageFor(meetingChoice, settingsLanguage) {
+  if (meetingChoice === 'auto') return ''
+  if (isContentLanguage(meetingChoice)) return meetingChoice
+  return isContentLanguage(settingsLanguage) ? settingsLanguage : ''
 }
 
 const SAMPLE_AUDIO = path.join(import.meta.dirname, 'sample.wav')
@@ -27,18 +38,19 @@ export const completedSteps = (dir) => STEPS.filter((step) => fs.existsSync(path
 // transcribeAudio is swappable so the app can run it in a separate process (see main.js transcribeInWorker).
 // A step's file is written only when the step finishes, so cancelling (signal) keeps every earlier step and the next run resumes there.
 export async function processMeeting(dir, settings, modelsDir, onProgress = () => {}, from = STEPS[0], transcribeAudio = transcribe, signal = undefined) {
-  if (!STEPS.includes(from)) throw new Error(`Etapa inválida: ${from}`)
+  if (!STEPS.includes(from)) throw new Error(t('error.invalidStep', { step: from }))
   const file = (name) => path.join(dir, name)
   const read = (step) => fs.readFileSync(file(STEP_OUTPUTS[step]), 'utf8')
+  const summaryLanguage = summaryLanguageFor(readIfExists(file(FILES.summaryLanguage))?.trim(), settings.summaryLanguage)
   const complete = completeWithFallback([settings.llm, ...settings.llmFallbacks].map((config) => ({ ...config, signal })))
   const run = {
     transcribe: async (report) => {
       const raw = await transcribeAudio(file(FILES.audio), settings.transcription, modelsDir, report, signal)
-      if (!raw) throw new Error('Nenhuma fala foi detectada no áudio.')
+      if (!raw) throw new Error(t('error.noSpeech'))
       return raw
     },
     clean: (report) => cleanTranscript(read('transcribe'), complete, report),
-    summarize: (report) => summarize(read('clean'), complete, report),
+    summarize: (report) => summarize(read('clean'), complete, report, summaryLanguage),
   }
   for (const step of STEPS.slice(STEPS.indexOf(from))) {
     signal?.throwIfAborted()
@@ -57,7 +69,7 @@ export async function testTranscription(config, modelsDir, onStatus = () => {}, 
   fs.writeFileSync(audioPath, samples instanceof Float32Array ? encodeWav(samples) : fs.readFileSync(SAMPLE_AUDIO))
   try {
     const transcript = await transcribeAudio(audioPath, withTestLimits(config), modelsDir, onStatus)
-    if (!transcript) throw new Error('Nenhuma fala foi reconhecida. Fale mais perto do microfone e teste de novo.')
+    if (!transcript) throw new Error(t('error.noSpeechTest'))
     return transcript.replace(/^\[[\d:]+\] /gm, '')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -71,7 +83,7 @@ export async function transcribe(audioPath, config, modelsDir, onStatus) {
   repairWavHeader(audioPath)
   // Electron forbids external (native-owned) buffers, so ask sherpa-onnx for a copied one.
   const { samples } = sherpa.readWave(audioPath, false)
-  onStatus('Detectando trechos de fala')
+  onStatus(t('status.detectingSpeech'))
   const segments = await speechSegments(samples, models.vad)
 
   const lines = local ? await transcribeLocal(segments, models, onStatus) : await transcribeCloud(segments, config, onStatus)
