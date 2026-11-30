@@ -97,15 +97,24 @@ async function startRecording(attempt) {
   return { id, context, streams, sources, recorder, micMuted: false }
 }
 
-function micConstraints() {
+const MIC_PROCESSING = { echoCancellation: true, noiseSuppression: true }
+
+// Chromium on macOS ignores a deviceId that is only `ideal` and opens the system default, so the chosen mic is asked
+// for as `exact`. When it is unplugged, the system default keeps the recording going instead of failing it.
+async function openMic() {
   const micId = chosenMic()
-  // ideal, not exact: an unplugged mic falls back to the system default instead of failing the recording.
-  return { deviceId: micId ? { ideal: micId } : undefined, echoCancellation: true, noiseSuppression: true }
+  if (!micId) return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING })
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...MIC_PROCESSING, deviceId: { exact: micId } } })
+  } catch (error) {
+    if (error.name !== 'OverconstrainedError' && error.name !== 'NotFoundError') throw error
+    return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING })
+  }
 }
 
 // The mic comes first: muting disables streams[0].
 async function captureAudio() {
-  const streams = [await navigator.mediaDevices.getUserMedia({ audio: micConstraints() })]
+  const streams = [await openMic()]
   if (!captureSystemAudio) return streams
   try {
     const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
@@ -156,7 +165,7 @@ async function recordMicSample(onSecondsLeft, isCancelled) {
   const streams = []
   try {
     await context.audioWorklet.addModule('recorder-worklet.js')
-    streams.push(await navigator.mediaDevices.getUserMedia({ audio: micConstraints() }))
+    streams.push(await openMic())
     const recorder = new AudioWorkletNode(context, 'recorder', { channelCount: 1, channelCountMode: 'explicit' })
     connectSources(context, streams, recorder)
     recorder.connect(context.destination)
