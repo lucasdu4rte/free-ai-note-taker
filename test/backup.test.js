@@ -255,6 +255,24 @@ test('a failed round leaves the meeting incomplete and the next one finishes it'
   assert.equal(drive.uploads.length, 1)
 })
 
+test('a round that stops midway has already saved the files it uploaded', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  const file = path.join(tempDir(), 'drive-backup.json')
+  const saveToDisk = () => saveManifest(file, manifest)
+  await round(drive, notesDir, manifest)
+  saveToDisk()
+  fs.writeFileSync(path.join(meetingDir, 'titulo.txt'), 'Renamed')
+  fs.writeFileSync(path.join(meetingDir, 'audio.wav'), audioOfMinutes(3))
+  drive.failOnce.add('audio.wav')
+
+  await assert.rejects(round(drive, notesDir, manifest, { onManifestChange: saveToDisk }), { message: 'network down' })
+  drive.uploads.length = 0
+  await round(drive, notesDir, loadManifest(file))
+
+  assert.deepEqual(drive.uploads, ['audio.wav'])
+  assert.deepEqual(drive.namesIn(folderOf(drive, MEETING).id), ['audio.wav', 'resumo.md', 'titulo.txt', 'transcricao.md'])
+})
+
 test('a meeting that uploaded everything but was not marked is finished next round', async () => {
   const { notesDir, drive, manifest } = setup()
   const realUpdate = drive.updateAppProperties
@@ -488,6 +506,15 @@ test('restored meetings are not uploaded again', async () => {
   assert.deepEqual(context.drive.uploads, [])
   assert.deepEqual(patches, [])
   assert.deepEqual(result, { meetings: 0, files: 0 })
+})
+
+test('a restore reports the manifest change of each restored meeting', async () => {
+  const context = await backedUpThenDeletedLocally()
+  const restoredWhenSaved = []
+
+  await restore(context, { onManifestChange: () => restoredWhenSaved.push(Object.keys(context.manifest.meetings)) })
+
+  assert.deepEqual(restoredWhenSaved, [[MEETING]])
 })
 
 test('an interrupted restore leaves no meeting folder and is retried cleanly', async () => {

@@ -88,6 +88,16 @@ let overlayCollapsed = false
 let recording = null
 let backup = null
 
+// The meeting handlers have already done their work when they tell the backup, so a backup failure must not fail them.
+function tellBackup(notify) {
+  if (!backup) return
+  try {
+    notify(backup)
+  } catch (error) {
+    console.error('Backup service failed:', error)
+  }
+}
+
 function createOverlay() {
   const { workArea } = screen.getPrimaryDisplay()
   const window = new BrowserWindow({
@@ -220,7 +230,7 @@ ipcMain.handle('meeting:process', async (event, id, from) => {
   processing.set(id, controller)
   try {
     await processMeeting(meetingDir(id), await loadSettings(), modelsDir(), report, from, transcribeInWorker, controller.signal)
-    backup.request()
+    tellBackup((service) => service.request())
     return { cancelled: false }
   } catch (error) {
     if (controller.signal.aborted) return { cancelled: true }
@@ -246,7 +256,7 @@ ipcMain.handle('meetings:list', listMeetings)
 
 const thenBackUp = (handler) => async (...args) => {
   const result = await handler(...args)
-  backup.request()
+  tellBackup((service) => service.request())
   return result
 }
 
@@ -293,7 +303,7 @@ ipcMain.handle('meeting:delete', async (_event, id) => {
   if (id === recording?.id) throw new Error(t('error.stopBeforeDeleting'))
   if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error(t('error.meetingLocked'))
   await shell.trashItem(meetingDir(id))
-  backup.rememberDeleted(id)
+  tellBackup((service) => service.rememberDeleted(id))
 })
 
 ipcMain.handle('meeting:lock', thenBackUp((_event, id, locked) => {
@@ -631,6 +641,8 @@ ipcMain.handle('mcp:set', async (_event, enabled, port) => {
   await applyMcpConfig({ enabled, port })
   return mcpStatus()
 })
+
+app.on('before-quit', () => tellBackup((service) => service.saveManifest()))
 
 // A second copy quits before it is ready, and globalShortcut throws if touched then.
 app.on('will-quit', () => app.isReady() && globalShortcut.unregisterAll())

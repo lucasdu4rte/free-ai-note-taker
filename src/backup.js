@@ -131,7 +131,7 @@ async function removeRemoteFile(drive, entry, name) {
   delete entry.files[name]
 }
 
-async function uploadFile({ drive, dir, entry, name, report, signal }) {
+async function uploadFile({ drive, dir, entry, name, report, onManifestChange, signal }) {
   throwIfAborted(signal)
   const filePath = path.join(dir, name)
   const { size, mtimeMs } = fs.statSync(filePath)
@@ -143,24 +143,28 @@ async function uploadFile({ drive, dir, entry, name, report, signal }) {
     return send(undefined)
   })
   entry.files[name] = { fileId: uploaded.id, size, mtimeMs, md5 }
+  onManifestChange?.()
 }
 
-async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, report, signal }) {
+async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, report, onManifestChange, signal }) {
   const dir = path.join(notesDir, id)
   const entry = (manifest.meetings[id] ??= { folderId: null, complete: false, files: {} })
   const createdNow = await ensureMeetingFolder(drive, manifest, id, entry)
+  onManifestChange?.()
   const { upload, remove } = await changedFiles(dir, entry, { includeAudio })
   if (!createdNow && !upload.length && !remove.length && entry.complete) return null
 
   if (!createdNow) await drive.updateAppProperties(entry.folderId, { complete: 'false' })
   entry.complete = false
-  for (const name of upload) await uploadFile({ drive, dir, entry, name, report, signal })
+  for (const name of upload) await uploadFile({ drive, dir, entry, name, report, onManifestChange, signal })
   for (const name of remove) {
     throwIfAborted(signal)
     await removeRemoteFile(drive, entry, name)
+    onManifestChange?.()
   }
   await drive.updateAppProperties(entry.folderId, meetingProperties(id, dir))
   entry.complete = true
+  onManifestChange?.()
   return upload.length + remove.length
 }
 
@@ -181,7 +185,7 @@ async function forgetMeetingsMissingFromDrive(drive, manifest) {
   }
 }
 
-export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = new Set(), onProgress, signal }) {
+export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = new Set(), onProgress, onManifestChange, signal }) {
   const ids = listMeetingIds(notesDir).filter((id) => !skipIds.has(id))
   await ensureRoot(drive, manifest)
   await forgetMeetingsMissingFromDrive(drive, manifest)
@@ -189,7 +193,7 @@ export async function backupRound({ drive, notesDir, manifest, includeAudio, ski
   for (const [position, id] of ids.entries()) {
     throwIfAborted(signal)
     const report = (file, fraction) => onProgress?.({ meeting: id, index: position + 1, total: ids.length, file, fraction })
-    const filesChanged = await backupMeetingRecreatingLostFolder({ drive, notesDir, manifest, id, includeAudio, report, signal })
+    const filesChanged = await backupMeetingRecreatingLostFolder({ drive, notesDir, manifest, id, includeAudio, report, onManifestChange, signal })
     if (filesChanged === null) continue
     summary.meetings++
     summary.files += filesChanged
@@ -247,7 +251,7 @@ async function downloadMeeting({ drive, notesDir, folder, report, signal }) {
   return entry
 }
 
-export async function restoreMeetings({ drive, manifest, notesDir, ids, onProgress, signal }) {
+export async function restoreMeetings({ drive, manifest, notesDir, ids, onProgress, onManifestChange, signal }) {
   const folders = (await completeFoldersMissingHere({ drive, manifest, notesDir })).filter((folder) => ids.includes(folder.meetingId))
   const restored = []
   for (const [position, folder] of folders.entries()) {
@@ -255,6 +259,7 @@ export async function restoreMeetings({ drive, manifest, notesDir, ids, onProgre
     const report = (file, fraction) => onProgress?.({ meeting: folder.meetingId, index: position + 1, total: folders.length, file, fraction })
     manifest.meetings[folder.meetingId] = await downloadMeeting({ drive, notesDir, folder, report, signal })
     manifest.deletedHere = manifest.deletedHere.filter((id) => id !== folder.meetingId)
+    onManifestChange?.()
     restored.push(folder.meetingId)
   }
   return { restored }

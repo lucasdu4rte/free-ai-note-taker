@@ -36,14 +36,68 @@ function throttledProgress(phase, emit) {
   }
 }
 
+async function importInto(notesDir, sourceDir) {
+  try {
+    return importMeetings({ sourceDir, notesDir })
+  } catch (error) {
+    console.error('Import failed:', error)
+    throw new Error(t('import.failed', { error: error.message }))
+  }
+}
+
+// The meeting handlers call this service after their own work is done, so a broken backup (a corrupt manifest, say)
+// must still give them a service whose hooks do nothing instead of throwing.
+function unavailableService({ credentials, notesDir, reason }) {
+  const refuse = async () => {
+    throw new Error(reason)
+  }
+  return {
+    status: async () => ({
+      available: false,
+      configured: Boolean(credentials),
+      connected: false,
+      email: null,
+      includeAudio: true,
+      needsReconnect: false,
+      lastBackupAt: null,
+      meetingsOnDrive: 0,
+      running: false,
+      error: reason,
+      restorableCount: 0,
+      restorableBytes: 0,
+    }),
+    connect: refuse,
+    disconnect: refuse,
+    setIncludeAudio: refuse,
+    run: refuse,
+    restorable: refuse,
+    restore: refuse,
+    importFolder: async (sourceDir) => importInto(notesDir(), sourceDir),
+    cancel() {},
+    request() {},
+    rememberDeleted() {},
+    saveManifest() {},
+  }
+}
+
+export function createBackupService(options) {
+  try {
+    return createAvailableService(options)
+  } catch (error) {
+    console.error('Backup service unavailable:', error)
+    return unavailableService({ ...options, reason: t('backup.unavailable', { error: error.message }) })
+  }
+}
+
 // Everything that touches the manifest or the meetings folder runs through one queue: a restore and an import of the
 // same meeting share its `.<id>.part` folder, and a backup round must not read a meeting while it is being written.
-export function createBackupService({ credentials, notesDir, userDataDir, skipIds, encrypt, decrypt, openBrowser, emit }) {
+function createAvailableService({ credentials, notesDir, userDataDir, skipIds, encrypt, decrypt, openBrowser, emit }) {
   const accountFile = path.join(userDataDir, 'google-drive.json')
   const manifestFile = path.join(userDataDir, 'drive-backup.json')
   const enqueue = createSerialQueue()
   const scheduler = createScheduler({ run: runScheduledRound })
   const manifest = loadManifest(manifestFile)
+  const persistManifest = () => saveManifest(manifestFile, manifest)
 
   let account = null
   let drive = null
@@ -79,6 +133,7 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
   function currentStatus() {
     const connected = Boolean(account)
     return {
+      available: true,
       configured: Boolean(credentials),
       connected,
       email: account?.email ?? null,
@@ -133,7 +188,7 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
         return await work(signal, throttledProgress(phase, emit))
       } finally {
         activeOperation = null
-        saveManifest(manifestFile, manifest)
+        persistManifest()
         emitChanged()
       }
     })
@@ -150,6 +205,7 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
           includeAudio: account.includeAudio,
           skipIds: skipIds(),
           onProgress,
+          onManifestChange: persistManifest,
           signal: operationSignal,
         })
         account.lastBackupAt = new Date().toISOString()
@@ -191,7 +247,7 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
     enqueue(async () => {
       if (account !== refreshedFor) return
       await listRestorable()
-      saveManifest(manifestFile, manifest)
+      persistManifest()
       emitChanged()
     }).catch((error) => {
       translated(error, 'backup.listFailed')
@@ -306,7 +362,7 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
     return exclusive('restore', null, async (signal, onProgress) => {
       requireConnected()
       try {
-        return await restoreMeetings({ drive: driveClient(), manifest, notesDir: notesDir(), ids, onProgress, signal })
+        return await restoreMeetings({ drive: driveClient(), manifest, notesDir: notesDir(), ids, onProgress, onManifestChange: persistManifest, signal })
       } catch (error) {
         if (signal.aborted) return { restored: missingBefore.filter(existsHere), cancelled: true }
         throw translated(error, 'backup.restoreFailed')
@@ -319,17 +375,14 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
   async function importFolder(sourceDir) {
     await ready
     requireIdle()
-    const result = await enqueue(async () => importMeetings({ sourceDir, notesDir: notesDir() })).catch((error) => {
-      console.error('Import failed:', error)
-      throw new Error(t('import.failed', { error: error.message }))
-    })
+    const result = await enqueue(() => importInto(notesDir(), sourceDir))
     requestBackup()
     return result
   }
 
   function rememberDeletedMeeting(id) {
     rememberDeleted(manifest, id)
-    saveManifest(manifestFile, manifest)
+    persistManifest()
   }
 
   return {
@@ -344,5 +397,6 @@ export function createBackupService({ credentials, notesDir, userDataDir, skipId
     importFolder,
     request: requestBackup,
     rememberDeleted: rememberDeletedMeeting,
+    saveManifest: persistManifest,
   }
 }
