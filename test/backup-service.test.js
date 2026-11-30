@@ -208,3 +208,43 @@ test('a disconnect while the account is being saved does not bring the account b
 
   assert.equal(fs.existsSync(accountFile), false)
 })
+
+const offline = () => new TypeError('fetch failed')
+const chromiumOffline = () => new Error('net::ERR_INTERNET_DISCONNECTED')
+const driveFull = () => Object.assign(new Error('Google Drive answered 403: quota'), { status: 403, reason: 'storageQuotaExceeded' })
+
+for (const [cause, failure, messageKey] of [['offline', offline, 'backup.offline'], ['offline in Chromium', chromiumOffline, 'backup.offline'], ['Drive is full', driveFull, 'backup.driveFull']]) {
+  test(`a backup that fails because ${cause} says so in the app language`, async () => {
+    const { service, notesDir, drive } = harness()
+    writeMeeting(notesDir, MEETING)
+    drive.beforeUpload = async () => {
+      throw failure()
+    }
+
+    await assert.rejects(service.run(), { message: t(messageKey) })
+    assert.equal((await service.status()).error, t(messageKey))
+  })
+}
+
+for (const [cause, code, messageKey] of [['the sign-in timed out', 'sign-in-timeout', 'backup.signInTimedOut'], ['consent was denied', 'consent-denied', 'backup.consentDenied']]) {
+  test(`a connection that fails because ${cause} says so in the app language`, async () => {
+    const { service } = harness({
+      connected: false,
+      signIn: async () => {
+        throw Object.assign(new Error('raw detail'), { code })
+      },
+    })
+
+    await assert.rejects(service.connect(), { message: t(messageKey) })
+  })
+}
+
+test('other failures keep their detail', async () => {
+  const { service, notesDir, drive } = harness()
+  writeMeeting(notesDir, MEETING)
+  drive.beforeUpload = async () => {
+    throw new Error('something odd')
+  }
+
+  await assert.rejects(service.run(), { message: t('backup.failed', { error: 'something odd' }) })
+})

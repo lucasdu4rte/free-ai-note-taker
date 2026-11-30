@@ -25,6 +25,13 @@ function assertMeetingIds(ids) {
 
 const isReconnect = (error) => error?.code === 'reconnect'
 
+const COMMON_FAILURES = [
+  { messageKey: 'backup.offline', matches: (error) => /fetch failed|net::ERR_/.test(error?.message) },
+  { messageKey: 'backup.driveFull', matches: (error) => error?.reason === 'storageQuotaExceeded' },
+  { messageKey: 'backup.signInTimedOut', matches: (error) => error?.code === 'sign-in-timeout' },
+  { messageKey: 'backup.consentDenied', matches: (error) => error?.code === 'consent-denied' },
+]
+
 function throttledProgress(phase, emit) {
   let lastSentAt = 0
   return (progress) => {
@@ -189,6 +196,8 @@ function createAvailableService({
       return Object.assign(new Error(t('backup.reconnect')), { code: 'reconnect' })
     }
     console.error(`${messageKey}:`, error)
+    const common = COMMON_FAILURES.find((failure) => failure.matches(error))
+    if (common) return new Error(t(common.messageKey))
     return new Error(t(messageKey, { error: error.message }))
   }
 

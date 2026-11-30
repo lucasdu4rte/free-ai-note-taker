@@ -91,7 +91,7 @@ function expiryOf(tokens, now) {
 
 function waitForCallback({ server, state, signal, timeoutMs }) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Google sign-in timed out')), timeoutMs)
+    const timer = setTimeout(() => reject(Object.assign(new Error('Google sign-in timed out'), { code: 'sign-in-timeout' })), timeoutMs)
     const abort = () => reject(new Error('Google sign-in was cancelled'))
     if (signal?.aborted) abort()
     signal?.addEventListener('abort', abort, { once: true })
@@ -106,7 +106,9 @@ function waitForCallback({ server, state, signal, timeoutMs }) {
         return
       }
       if (params.has('error')) {
-        sendPage(res, false).then(() => reject(new Error(`Google sign-in failed: ${params.get('error')}`)))
+        const failure = new Error(`Google sign-in failed: ${params.get('error')}`)
+        if (params.get('error') === 'access_denied') failure.code = 'consent-denied'
+        sendPage(res, false).then(() => reject(failure))
         return
       }
       resolve({ code: params.get('code'), respond: (ok) => sendPage(res, ok) })

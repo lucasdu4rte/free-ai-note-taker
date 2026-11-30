@@ -219,6 +219,14 @@ test('app properties are patched on the file', async () => {
   assert.deepEqual(request.body, { appProperties: { hash: 'abc' } })
 })
 
+test('a Drive error carries the reason Drive gave', async () => {
+  const server = await fakeApi((req, res) => json(res, 403, {
+    error: { code: 403, message: "The user's Drive storage quota has been exceeded.", errors: [{ reason: 'storageQuotaExceeded' }] }
+  }))
+
+  await assert.rejects(driveFor(server).accountEmail(), { status: 403, reason: 'storageQuotaExceeded' })
+})
+
 test('a 429 is retried after the Retry-After wait and then succeeds', async () => {
   let calls = 0
   const waits = []

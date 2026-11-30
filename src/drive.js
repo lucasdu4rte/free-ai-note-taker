@@ -217,6 +217,7 @@ async function httpError(res) {
   const detail = data?.error?.message ?? res.statusText
   const error = new Error(`Google Drive answered ${res.status}: ${detail}`)
   error.status = res.status
+  error.reason = data?.error?.errors?.[0]?.reason
   return error
 }
 

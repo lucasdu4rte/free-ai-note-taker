@@ -130,7 +130,7 @@ test('sign-in gives up after the timeout', async () => {
     }
   })
 
-  await assert.rejects(attempt)
+  await assert.rejects(attempt, { code: 'sign-in-timeout' })
   await assert.rejects(fetch(redirectUri))
 })
 
@@ -198,7 +198,7 @@ test('the token provider can be forced to refresh', async () => {
   assert.equal(requests.length, 2)
 })
 
-async function signInThroughBrowser({ endpoints, callbackParams }) {
+async function signInThroughBrowser({ endpoints, callbackParams, expectedError }) {
   let pageRead
   const attempt = signIn({
     credentials,
@@ -211,7 +211,7 @@ async function signInThroughBrowser({ endpoints, callbackParams }) {
       pageRead = fetch(callback).then((response) => response.text())
     }
   })
-  await assert.rejects(attempt)
+  await assert.rejects(attempt, expectedError)
   return pageRead
 }
 
@@ -228,6 +228,6 @@ test('the sign-in tab is told when the token exchange fails', async () => {
 })
 
 test('the sign-in tab is told when consent is denied', async () => {
-  const pageText = await signInThroughBrowser({ callbackParams: { error: 'access_denied' } })
+  const pageText = await signInThroughBrowser({ callbackParams: { error: 'access_denied' }, expectedError: { code: 'consent-denied' } })
   assert.match(pageText, /failed/i)
 })
