@@ -154,7 +154,7 @@ async function uploadFile({ drive, dir, entry, name, md5, report, onManifestChan
   onManifestChange?.()
 }
 
-async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, report, onManifestChange, signal }) {
+async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, isInUse, report, onManifestChange, signal }) {
   const dir = path.join(notesDir, id)
   const entry = (manifest.meetings[id] ??= { folderId: null, complete: false, files: {} })
   const createdNow = await ensureMeetingFolder(drive, manifest, id, entry)
@@ -170,6 +170,7 @@ async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, repo
     await removeRemoteFile(drive, entry, name)
     onManifestChange?.()
   }
+  if (isInUse()) return null
   await drive.updateAppProperties(entry.folderId, meetingProperties(id, dir))
   entry.complete = true
   onManifestChange?.()
@@ -186,6 +187,16 @@ async function backupMeetingRecreatingLostFolder(options) {
   }
 }
 
+// The meeting can be deleted, or lose a file, while the round reads it. Whatever is left goes in the next round.
+async function backupMeetingUnlessGone(options) {
+  try {
+    return await backupMeetingRecreatingLostFolder(options)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  }
+}
+
 async function forgetMeetingsMissingFromDrive(drive, manifest) {
   const liveFolderIds = new Set((await drive.findFiles(liveFoldersQuery(manifest.rootFolderId))).map((folder) => folder.id))
   for (const [id, entry] of Object.entries(manifest.meetings)) {
@@ -193,15 +204,17 @@ async function forgetMeetingsMissingFromDrive(drive, manifest) {
   }
 }
 
-export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = new Set(), onProgress, onManifestChange, signal }) {
-  const ids = listMeetingIds(notesDir).filter((id) => !skipIds.has(id))
+export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = () => new Set(), onProgress, onManifestChange, signal }) {
+  const ids = listMeetingIds(notesDir).filter((id) => !skipIds().has(id))
   await ensureRoot(drive, manifest)
   await forgetMeetingsMissingFromDrive(drive, manifest)
   const summary = { meetings: 0, files: 0 }
   for (const [position, id] of ids.entries()) {
     throwIfAborted(signal)
+    const isInUse = () => skipIds().has(id)
+    if (isInUse() || !fs.existsSync(path.join(notesDir, id))) continue
     const report = (file, fraction) => onProgress?.({ meeting: id, index: position + 1, total: ids.length, file, fraction })
-    const filesChanged = await backupMeetingRecreatingLostFolder({ drive, notesDir, manifest, id, includeAudio, report, onManifestChange, signal })
+    const filesChanged = await backupMeetingUnlessGone({ drive, notesDir, manifest, id, includeAudio, isInUse, report, onManifestChange, signal })
     if (filesChanged === null) continue
     summary.meetings++
     summary.files += filesChanged

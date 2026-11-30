@@ -203,7 +203,7 @@ function createAvailableService({ credentials, notesDir, userDataDir, skipIds, e
           notesDir: notesDir(),
           manifest,
           includeAudio: account.includeAudio,
-          skipIds: skipIds(),
+          skipIds,
           onProgress,
           onManifestChange: persistManifest,
           signal: operationSignal,

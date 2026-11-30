@@ -34,7 +34,7 @@ function folderOf(drive, id) {
 }
 
 function round(drive, notesDir, manifest, options = {}) {
-  return backupRound({ drive, notesDir, manifest, includeAudio: true, skipIds: new Set(), ...options })
+  return backupRound({ drive, notesDir, manifest, includeAudio: true, skipIds: () => new Set(), ...options })
 }
 
 function setup(files = {}) {
@@ -189,11 +189,70 @@ test('meetings being recorded or processed are skipped', async () => {
   const { notesDir, drive, manifest } = setup()
   writeMeeting(notesDir, '2026-11-29 09-00-00', { 'transcricao.md': 'older' })
 
-  const result = await round(drive, notesDir, manifest, { skipIds: new Set([MEETING]) })
+  const result = await round(drive, notesDir, manifest, { skipIds: () => new Set([MEETING]) })
 
   assert.equal(folderOf(drive, MEETING), undefined)
   assert.ok(folderOf(drive, '2026-11-29 09-00-00'))
   assert.deepEqual(result, { meetings: 1, files: 1 })
+})
+
+const LATER_MEETING = '2026-12-01 09-00-00'
+
+test('a meeting deleted after the round listed it is skipped instead of failing the round', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  writeMeeting(notesDir, LATER_MEETING, { 'transcricao.md': 'later' })
+  const findFiles = drive.findFiles
+  drive.findFiles = async (q) => {
+    fs.rmSync(meetingDir, { recursive: true, force: true })
+    return findFiles(q)
+  }
+
+  const result = await round(drive, notesDir, manifest)
+
+  assert.equal(folderOf(drive, MEETING), undefined)
+  assert.equal(folderOf(drive, LATER_MEETING).appProperties.complete, 'true')
+  assert.deepEqual(result, { meetings: 1, files: 1 })
+})
+
+test('a meeting deleted while its files go up is skipped instead of failing the round', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  writeMeeting(notesDir, LATER_MEETING, { 'transcricao.md': 'later' })
+  drive.beforeUpload = async () => fs.rmSync(meetingDir, { recursive: true, force: true })
+
+  const result = await round(drive, notesDir, manifest)
+
+  assert.notEqual(folderOf(drive, MEETING).appProperties.complete, 'true')
+  assert.equal(folderOf(drive, LATER_MEETING).appProperties.complete, 'true')
+  assert.deepEqual(result, { meetings: 1, files: 1 })
+})
+
+test('a meeting that starts processing during the round waits for the next one', async () => {
+  const { notesDir, drive, manifest } = setup()
+  writeMeeting(notesDir, LATER_MEETING, { 'transcricao.md': 'later' })
+  const inUse = new Set()
+  drive.beforeUpload = async () => inUse.add(LATER_MEETING)
+
+  const result = await round(drive, notesDir, manifest, { skipIds: () => inUse })
+
+  assert.equal(folderOf(drive, LATER_MEETING), undefined)
+  assert.deepEqual(result, { meetings: 1, files: 3 })
+})
+
+test('a meeting that starts processing while its files go up is not marked complete', async () => {
+  const { notesDir, drive, manifest } = setup()
+  const inUse = new Set()
+  drive.beforeUpload = async () => inUse.add(MEETING)
+
+  await round(drive, notesDir, manifest, { skipIds: () => inUse })
+
+  assert.notEqual(folderOf(drive, MEETING).appProperties.complete, 'true')
+  assert.equal(manifest.meetings[MEETING].complete, false)
+
+  inUse.clear()
+  drive.beforeUpload = async () => {}
+  await round(drive, notesDir, manifest, { skipIds: () => inUse })
+
+  assert.equal(folderOf(drive, MEETING).appProperties.complete, 'true')
 })
 
 test('a failed round leaves the meeting incomplete and the next one finishes it', async () => {
