@@ -1,0 +1,321 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { backupRound, changedFiles, emptyManifest, ensureRoot, loadManifest, saveManifest } from '../src/backup.js'
+
+const MEETING = '2026-11-30 14-02-11'
+const APP_PROPERTIES = { app: 'free-ai-note-taker', role: 'root' }
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'backup-test-'))
+}
+
+function writeMeeting(notesDir, id, files) {
+  const dir = path.join(notesDir, id)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content)
+  return dir
+}
+
+function audioOfMinutes(minutes) {
+  return Buffer.alloc(44 + minutes * 60 * 16000 * 2)
+}
+
+function fakeDrive() {
+  let nextId = 1
+  const items = new Map()
+  const uploads = []
+  const removals = []
+  const failOnce = new Set()
+  const matches = (q, key, value) => q.includes(`key='${key}' and value='${value}'`)
+
+  const drive = {
+    items,
+    uploads,
+    removals,
+    failOnce,
+    async findFiles(q) {
+      const parent = q.match(/'([^']+)' in parents/)?.[1]
+      const meetingId = q.match(/key='meetingId' and value='([^']+)'/)?.[1]
+      return [...items.values()].filter((item) => {
+        if (item.trashed) return false
+        if (parent && item.parentId !== parent) return false
+        if (meetingId) return item.appProperties?.meetingId === meetingId
+        if (matches(q, 'role', 'root')) return item.appProperties?.role === 'root' && item.appProperties?.app === 'free-ai-note-taker'
+        return Boolean(parent)
+      }).map(({ parentId, trashed, ...file }) => file)
+    },
+    async createFolder({ name, parentId, appProperties }) {
+      const id = `id${nextId++}`
+      items.set(id, { id, name, parentId, appProperties: { ...appProperties }, folder: true })
+      return { id, name, appProperties }
+    },
+    async updateAppProperties(fileId, appProperties) {
+      const item = items.get(fileId)
+      item.appProperties = { ...item.appProperties, ...appProperties }
+    },
+    async upload({ filePath, name, parentId, fileId, onProgress }) {
+      if (failOnce.delete(name)) throw Object.assign(new Error('network down'), { status: 503 })
+      const content = fs.readFileSync(filePath)
+      const md5Checksum = crypto.createHash('md5').update(content).digest('hex')
+      const id = fileId ?? `id${nextId++}`
+      const previous = items.get(id)
+      items.set(id, { id, name, parentId: previous?.parentId ?? parentId, md5Checksum, size: String(content.length) })
+      uploads.push(name)
+      onProgress?.(1)
+      return { id, name, md5Checksum }
+    },
+    async remove(fileId) {
+      removals.push(items.get(fileId).name)
+      items.delete(fileId)
+    },
+    namesIn(folderId) {
+      return [...items.values()].filter((item) => item.parentId === folderId).map((item) => item.name).sort()
+    },
+  }
+  return drive
+}
+
+function rootOf(drive) {
+  return [...drive.items.values()].find((item) => item.appProperties?.role === 'root')
+}
+
+function folderOf(drive, id) {
+  return [...drive.items.values()].find((item) => item.appProperties?.meetingId === id)
+}
+
+function round(drive, notesDir, manifest, options = {}) {
+  return backupRound({ drive, notesDir, manifest, includeAudio: true, skipIds: new Set(), ...options })
+}
+
+function setup(files = {}) {
+  const notesDir = tempDir()
+  const meetingDir = writeMeeting(notesDir, MEETING, {
+    'audio.wav': audioOfMinutes(2),
+    'transcricao.md': 'hello',
+    'resumo.md': '# Weekly sync\n\n## Tasks\n- [ ] send notes\n',
+    ...files,
+  })
+  return { notesDir, meetingDir, drive: fakeDrive(), manifest: emptyManifest() }
+}
+
+test('a new meeting uploads every file and is marked complete', async () => {
+  const { notesDir, drive, manifest } = setup()
+
+  const result = await round(drive, notesDir, manifest)
+
+  const folder = folderOf(drive, MEETING)
+  assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.equal(folder.name, MEETING)
+  assert.equal(folder.parentId, rootOf(drive).id)
+  assert.deepEqual(folder.appProperties, { meetingId: MEETING, complete: 'true', title: 'Weekly sync', minutes: '2' })
+  assert.deepEqual(result, { meetings: 1, files: 3 })
+  assert.equal(manifest.rootFolderId, rootOf(drive).id)
+})
+
+test('marking a task re-uploads only the summary', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  drive.uploads.length = 0
+
+  fs.writeFileSync(path.join(meetingDir, 'resumo.md'), '# Weekly sync\n\n## Tasks\n- [x] send notes, done\n')
+  const result = await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.uploads, ['resumo.md'])
+  assert.deepEqual(result, { meetings: 1, files: 1 })
+  assert.equal(folderOf(drive, MEETING).appProperties.complete, 'true')
+})
+
+test('a round with nothing to change touches nothing', async () => {
+  const { notesDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  drive.uploads.length = 0
+
+  const result = await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.uploads, [])
+  assert.deepEqual(result, { meetings: 0, files: 0 })
+})
+
+test('a file removed locally is removed on Drive', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup({ 'protegida.txt': '' })
+  await round(drive, notesDir, manifest)
+  const folder = folderOf(drive, MEETING)
+  assert.ok(drive.namesIn(folder.id).includes('protegida.txt'))
+
+  fs.rmSync(path.join(meetingDir, 'protegida.txt'))
+  await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.removals, ['protegida.txt'])
+  assert.ok(!drive.namesIn(folder.id).includes('protegida.txt'))
+  assert.equal(manifest.meetings[MEETING].files['protegida.txt'], undefined)
+  assert.equal(folder.appProperties.complete, 'true')
+})
+
+test('with audio off, audio.wav is neither sent nor removed', async () => {
+  const { notesDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest, { includeAudio: false })
+  const folder = folderOf(drive, MEETING)
+  assert.deepEqual(drive.namesIn(folder.id), ['resumo.md', 'transcricao.md'])
+
+  await round(drive, notesDir, manifest, { includeAudio: true })
+  assert.ok(drive.namesIn(folder.id).includes('audio.wav'))
+
+  await round(drive, notesDir, manifest, { includeAudio: false })
+  assert.ok(drive.namesIn(folder.id).includes('audio.wav'))
+  assert.deepEqual(drive.removals, [])
+})
+
+test('changedFiles skips files whose md5 is unchanged and never lists audio when off', async () => {
+  const { meetingDir } = setup()
+  const stat = (name) => fs.statSync(path.join(meetingDir, name))
+  const md5 = (name) => crypto.createHash('md5').update(fs.readFileSync(path.join(meetingDir, name))).digest('hex')
+  const entry = {
+    files: {
+      'transcricao.md': { fileId: 'a', size: stat('transcricao.md').size, mtimeMs: 1, md5: md5('transcricao.md') },
+      'resumo.md': { fileId: 'b', size: stat('resumo.md').size, mtimeMs: stat('resumo.md').mtimeMs, md5: 'stale' },
+      'gone.txt': { fileId: 'c', size: 1, mtimeMs: 1, md5: 'x' },
+      'audio.wav': { fileId: 'd', size: 1, mtimeMs: 1, md5: 'x' },
+    },
+  }
+
+  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: false }), { upload: [], remove: ['gone.txt'] })
+  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: true }), { upload: ['audio.wav'], remove: ['gone.txt'] })
+})
+
+test('the root folder is found by appProperties, not by name', async () => {
+  const drive = fakeDrive()
+  const renamed = await drive.createFolder({ name: 'Backup antigo', parentId: 'drive', appProperties: APP_PROPERTIES })
+  const manifest = emptyManifest()
+
+  const rootId = await ensureRoot(drive, manifest)
+
+  assert.equal(rootId, renamed.id)
+  assert.equal(manifest.rootFolderId, renamed.id)
+  assert.equal([...drive.items.values()].length, 1)
+})
+
+test('the root folder is created when none exists and reused afterwards', async () => {
+  const drive = fakeDrive()
+  const manifest = emptyManifest()
+
+  const first = await ensureRoot(drive, manifest)
+  const second = await ensureRoot(drive, manifest)
+
+  assert.equal(first, second)
+  assert.equal(drive.items.get(first).name, 'Free AI Note Taker')
+  assert.deepEqual(drive.items.get(first).appProperties, APP_PROPERTIES)
+})
+
+test('meetings being recorded or processed are skipped', async () => {
+  const { notesDir, drive, manifest } = setup()
+  writeMeeting(notesDir, '2026-11-29 09-00-00', { 'transcricao.md': 'older' })
+
+  const result = await round(drive, notesDir, manifest, { skipIds: new Set([MEETING]) })
+
+  assert.equal(folderOf(drive, MEETING), undefined)
+  assert.ok(folderOf(drive, '2026-11-29 09-00-00'))
+  assert.deepEqual(result, { meetings: 1, files: 1 })
+})
+
+test('a failed round leaves the meeting incomplete and the next one finishes it', async () => {
+  const { notesDir, drive, manifest } = setup()
+  drive.failOnce.add('audio.wav')
+
+  await assert.rejects(round(drive, notesDir, manifest), { message: 'network down' })
+
+  const folder = folderOf(drive, MEETING)
+  assert.notEqual(folder.appProperties.complete, 'true')
+
+  drive.uploads.length = 0
+  await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.uploads, ['audio.wav'])
+  assert.equal(folder.appProperties.complete, 'true')
+  assert.equal(drive.uploads.length, 1)
+})
+
+test('a meeting that uploaded everything but was not marked is finished next round', async () => {
+  const { notesDir, drive, manifest } = setup()
+  const realUpdate = drive.updateAppProperties
+  let failures = 1
+  drive.updateAppProperties = async (fileId, props) => {
+    if (props.complete === 'true' && failures-- > 0) throw new Error('flaky')
+    return realUpdate(fileId, props)
+  }
+
+  await assert.rejects(round(drive, notesDir, manifest), { message: 'flaky' })
+  drive.uploads.length = 0
+  await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.uploads, [])
+  assert.equal(folderOf(drive, MEETING).appProperties.complete, 'true')
+})
+
+test('an existing Drive folder is reused and its files are updated, not duplicated', async () => {
+  const { notesDir, drive } = setup()
+  await round(drive, notesDir, emptyManifest())
+  const folder = folderOf(drive, MEETING)
+  const before = drive.namesIn(folder.id).length
+
+  await round(drive, notesDir, emptyManifest())
+
+  assert.equal(drive.namesIn(folder.id).length, before)
+  assert.equal([...drive.items.values()].filter((item) => item.folder && item.appProperties.meetingId).length, 1)
+})
+
+test('the title is cut to fit the 124 byte appProperties limit without splitting a character', async () => {
+  const longTitle = 'é'.repeat(100)
+  const { notesDir, drive, manifest } = setup({ 'titulo.txt': longTitle })
+
+  await round(drive, notesDir, manifest)
+
+  const { title } = folderOf(drive, MEETING).appProperties
+  assert.ok(Buffer.byteLength('title') + Buffer.byteLength(title) <= 124)
+  assert.ok(title.length > 50)
+  assert.match(title, /^é+$/)
+})
+
+test('titulo.txt wins over the summary heading and a meeting without audio has zero minutes', async () => {
+  const notesDir = tempDir()
+  writeMeeting(notesDir, MEETING, { 'titulo.txt': 'My title\n', 'resumo.md': '# Other\n' })
+  const drive = fakeDrive()
+
+  await round(drive, notesDir, emptyManifest())
+
+  assert.deepEqual(folderOf(drive, MEETING).appProperties, { meetingId: MEETING, complete: 'true', title: 'My title', minutes: '0' })
+})
+
+test('progress reports the meeting, file and fraction', async () => {
+  const { notesDir, drive, manifest } = setup()
+  const events = []
+
+  await round(drive, notesDir, manifest, { onProgress: (event) => events.push(event) })
+
+  assert.ok(events.every((event) => event.meeting === MEETING && event.index === 1 && event.total === 1))
+  assert.deepEqual(events.map((event) => event.file).filter((file, i, all) => all.indexOf(file) === i).sort(), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.ok(events.some((event) => event.fraction === 1))
+})
+
+test('an aborted signal stops the round with its reason', async () => {
+  const { notesDir, drive, manifest } = setup()
+  const controller = new AbortController()
+  controller.abort(new Error('cancelled'))
+
+  await assert.rejects(round(drive, notesDir, manifest, { signal: controller.signal }), { message: 'cancelled' })
+  assert.deepEqual(drive.uploads, [])
+})
+
+test('the manifest round-trips through an atomic save', () => {
+  const file = path.join(tempDir(), 'drive-backup.json')
+  assert.deepEqual(loadManifest(file), emptyManifest())
+
+  const manifest = { ...emptyManifest(), rootFolderId: 'root1', deletedHere: ['x'] }
+  saveManifest(file, manifest)
+
+  assert.deepEqual(loadManifest(file), manifest)
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['drive-backup.json'])
+})
