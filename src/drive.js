@@ -6,13 +6,14 @@ const FILE_FIELDS = 'id,name,md5Checksum,size,appProperties'
 const LIST_FIELDS = `nextPageToken,files(${FILE_FIELDS},parents)`
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder'
 const MULTIPART_LIMIT_BYTES = 5 * 1024 * 1024
+const SERVER_ERRORS = [500, 502, 503, 504]
 
 export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.com', chunkBytes = 8 * 1024 * 1024, retries = 3, sleep = wait }) {
-  async function send(url, { method = 'GET', headers = {}, body } = {}, { accept = [], retryServerErrors = true } = {}) {
+  async function send(url, { method = 'GET', headers = {}, body, signal } = {}, { accept = [], retryServerErrors = true } = {}) {
     let freshToken = false
     for (let attempt = 1; ; attempt++) {
       const token = await getAccessToken(freshToken ? { force: true } : undefined)
-      const res = await fetch(url, { method, headers: { ...headers, Authorization: `Bearer ${token}` }, body })
+      const res = await fetch(url, { method, headers: { ...headers, Authorization: `Bearer ${token}` }, body, signal })
       if (res.ok || accept.includes(res.status)) return res
       if (res.status === 401 && !freshToken) {
         freshToken = true
@@ -59,15 +60,16 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
     await sendJson(filesUrl(fileId, { fields: 'id' }), 'PATCH', { appProperties })
   }
 
-  async function upload({ filePath, name, parentId, fileId, onProgress }) {
+  async function upload({ filePath, name, parentId, fileId, onProgress, signal }) {
+    signal?.throwIfAborted()
     const { size } = await fs.promises.stat(filePath)
     const method = fileId ? 'PATCH' : 'POST'
     const metadata = fileId ? { name } : { name, parents: [parentId] }
     const handle = await fs.promises.open(filePath, 'r')
     try {
       const file = size <= Math.min(MULTIPART_LIMIT_BYTES, chunkBytes)
-        ? await uploadMultipart({ handle, size, method, fileId, metadata })
-        : await uploadResumable({ handle, size, method, fileId, metadata, onProgress })
+        ? await uploadMultipart({ handle, size, method, fileId, metadata, signal })
+        : await uploadResumable({ handle, size, method, fileId, metadata, onProgress, signal })
       onProgress?.(1)
       return file
     } finally {
@@ -75,7 +77,7 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
     }
   }
 
-  async function uploadMultipart({ handle, size, method, fileId, metadata }) {
+  async function uploadMultipart({ handle, size, method, fileId, metadata, signal }) {
     const boundary = `drive-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
     const content = await readSlice(handle, 0, size)
     const body = Buffer.concat([
@@ -87,47 +89,74 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
     const res = await send(uploadUrl(fileId, { uploadType: 'multipart' }), {
       method,
       headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body
+      body,
+      signal
     })
     return res.json()
   }
 
-  async function uploadResumable({ handle, size, method, fileId, metadata, onProgress }) {
+  // A failed chunk (a 5xx or a dropped connection) is followed by asking Drive how much it already has, so the upload
+  // resumes from there instead of from zero. Every failure in a row, and every chunk Drive answers without taking
+  // any of it, spends one of the retries.
+  async function uploadResumable({ handle, size, method, fileId, metadata, onProgress, signal }) {
     const session = await send(uploadUrl(fileId, { uploadType: 'resumable' }), {
       method,
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify(metadata)
+      body: JSON.stringify(metadata),
+      signal
     })
     const sessionUrl = session.headers.get('location')
     let offset = 0
     let failures = 0
+    let askForOffset = false
     while (true) {
-      const end = Math.min(offset + chunkBytes, size)
-      const chunk = await readSlice(handle, offset, end - offset)
-      const res = await send(sessionUrl, {
-        method: 'PUT',
-        headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${size}` },
-        body: chunk
-      }, { accept: [308, 500, 502, 503, 504], retryServerErrors: false })
-      if (res.ok) return res.json()
-      if (res.status >= 500) {
-        if (++failures > retries) throw await httpError(res)
-        await sleep(retryDelaySeconds(res, failures) * 1000)
+      signal?.throwIfAborted()
+      const checkingOffset = askForOffset
+      let res
+      try {
+        res = checkingOffset
+          ? await queryUploadStatus(sessionUrl, size, signal)
+          : await sendChunk({ sessionUrl, handle, offset, size, signal })
+      } catch (error) {
+        if (signal?.aborted || !isNetworkFailure(error) || ++failures > retries) throw error
+        await sleep(failures * 1000)
+        askForOffset = true
+        continue
       }
-      const previousOffset = offset
-      offset = res.status === 308 ? receivedBytes(res) : await queryReceivedBytes(sessionUrl, size)
-      if (offset > previousOffset) failures = 0
-      onProgress?.(offset / size)
+      if (res.ok) return res.json()
+      if (res.status === 308) {
+        const received = receivedBytes(res)
+        if (received > offset) failures = 0
+        const stalled = !checkingOffset && received <= offset
+        offset = received
+        askForOffset = false
+        onProgress?.(offset / size)
+        if (stalled && ++failures > retries) throw new Error('Google Drive stopped accepting the upload')
+        continue
+      }
+      if (++failures > retries) throw await httpError(res)
+      await sleep(retryDelaySeconds(res, failures) * 1000)
+      askForOffset = true
     }
   }
 
-  async function queryReceivedBytes(sessionUrl, size) {
-    const res = await send(sessionUrl, { method: 'PUT', headers: { 'Content-Range': `bytes */${size}` } }, { accept: [308] })
-    return receivedBytes(res)
+  async function sendChunk({ sessionUrl, handle, offset, size, signal }) {
+    const end = Math.min(offset + chunkBytes, size)
+    const chunk = await readSlice(handle, offset, end - offset)
+    return send(sessionUrl, {
+      method: 'PUT',
+      headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${size}` },
+      body: chunk,
+      signal
+    }, { accept: [308, ...SERVER_ERRORS], retryServerErrors: false })
   }
 
-  async function download(fileId, destPath, onProgress) {
-    const res = await send(filesUrl(fileId, { alt: 'media' }))
+  function queryUploadStatus(sessionUrl, size, signal) {
+    return send(sessionUrl, { method: 'PUT', headers: { 'Content-Range': `bytes */${size}` }, signal }, { accept: [308, ...SERVER_ERRORS], retryServerErrors: false })
+  }
+
+  async function download(fileId, destPath, onProgress, signal) {
+    const res = await send(filesUrl(fileId, { alt: 'media' }), { signal })
     const total = Number(res.headers.get('content-length')) || 0
     let received = 0
     const countProgress = new Transform({
@@ -138,7 +167,7 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
       }
     })
     try {
-      await pipeline(Readable.fromWeb(res.body), countProgress, fs.createWriteStream(destPath))
+      await pipeline(Readable.fromWeb(res.body), countProgress, fs.createWriteStream(destPath), { signal })
     } catch (error) {
       await fs.promises.rm(destPath, { force: true })
       throw error
@@ -173,6 +202,9 @@ async function readSlice(handle, position, length) {
   const { bytesRead } = await handle.read(buffer, 0, length, position)
   return buffer.subarray(0, bytesRead)
 }
+
+// fetch rejects with a TypeError when the connection itself fails (offline, reset, closed mid-request).
+const isNetworkFailure = (error) => error instanceof TypeError
 
 function receivedBytes(res) {
   const range = res.headers.get('range')

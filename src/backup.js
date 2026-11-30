@@ -137,7 +137,7 @@ async function uploadFile({ drive, dir, entry, name, report, onManifestChange, s
   const { size, mtimeMs } = fs.statSync(filePath)
   const md5 = await md5Of(filePath)
   report(name, 0)
-  const send = (fileId) => drive.upload({ filePath, name, parentId: entry.folderId, fileId, onProgress: (fraction) => report(name, fraction) })
+  const send = (fileId) => drive.upload({ filePath, name, parentId: entry.folderId, fileId, onProgress: (fraction) => report(name, fraction), signal })
   const uploaded = await send(entry.files[name]?.fileId).catch((error) => {
     if (error.status !== 404 || !entry.files[name]) throw error
     return send(undefined)
@@ -244,7 +244,7 @@ async function downloadMeeting({ drive, notesDir, folder, report, signal }) {
     throwIfAborted(signal)
     const target = path.join(partDir, file.name)
     report(file.name, 0)
-    await drive.download(file.id, target, (fraction) => report(file.name, fraction))
+    await drive.download(file.id, target, (fraction) => report(file.name, fraction), signal)
     entry.files[file.name] = { fileId: file.id, md5: file.md5Checksum, size: Number(file.size), mtimeMs: fs.statSync(target).mtimeMs }
   }
   fs.renameSync(partDir, path.join(notesDir, folder.meetingId))

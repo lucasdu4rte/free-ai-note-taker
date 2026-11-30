@@ -290,6 +290,144 @@ test('isolated chunk failures do not add up across a long upload', async () => {
   assert.equal(file.id, 'big')
 })
 
+function resumableServer(onChunk) {
+  const puts = []
+  let created = 0
+  let lastReceived = -1
+  const server = fakeApi(async (req, res) => {
+    await readBody(req)
+    if (req.method === 'POST') {
+      created++
+      return res.writeHead(200, { Location: `${(await server).url}/session/1` }).end()
+    }
+    const range = req.headers['content-range']
+    puts.push(range)
+    if (range.startsWith('bytes */')) return onChunk({ req, res, range, status: true, lastReceived })
+    const [, start, end] = range.match(/bytes (\d+)-(\d+)\//).map(Number)
+    const accept = () => {
+      lastReceived = end
+      if (end === 614399) return json(res, 200, { id: 'big' })
+      res.writeHead(308, { Range: `bytes=0-${end}` }).end()
+    }
+    onChunk({ req, res, range, start, end, accept, lastReceived, attempt: puts.length })
+  })
+  return { server, puts, created: () => created, lastReceived: () => lastReceived }
+}
+
+const answerStatus = (res, lastReceived) => res.writeHead(308, lastReceived < 0 ? {} : { Range: `bytes=0-${lastReceived}` }).end()
+
+test('a network drop mid-upload resumes from what Drive already received', async () => {
+  let dropped = false
+  const { server, puts, created } = resumableServer(({ req, res, status, start, accept, lastReceived }) => {
+    if (status) return answerStatus(res, lastReceived)
+    if (start === 262144 && !dropped) {
+      dropped = true
+      return req.socket.destroy()
+    }
+    accept()
+  })
+  const waits = []
+
+  const file = await driveFor(await server, { chunkBytes: 256 * 1024, sleep: async (ms) => waits.push(ms) })
+    .upload({ filePath: fileOfSize(614400), name: 'audio.wav', parentId: 'p' })
+
+  assert.equal(file.id, 'big')
+  assert.equal(created(), 1)
+  assert.deepEqual(puts, [
+    'bytes 0-262143/614400',
+    'bytes 262144-524287/614400',
+    'bytes */614400',
+    'bytes 262144-524287/614400',
+    'bytes 524288-614399/614400'
+  ])
+  assert.deepEqual(waits, [1000])
+})
+
+test('a network drop that does not go away gives up after the retries', async () => {
+  const { server, puts } = resumableServer(({ req, res, status, lastReceived }) => {
+    if (status) return answerStatus(res, lastReceived)
+    req.socket.destroy()
+  })
+  const waits = []
+
+  await assert.rejects(
+    driveFor(await server, { chunkBytes: 256 * 1024, retries: 2, sleep: async (ms) => waits.push(ms) })
+      .upload({ filePath: fileOfSize(614400), name: 'a.wav', parentId: 'p' }),
+    TypeError
+  )
+  assert.deepEqual(waits, [1000, 2000])
+  assert.equal(puts.filter((range) => !range.startsWith('bytes */')).length, 3)
+})
+
+test('a status check that finds the upload finished returns the file instead of starting over', async () => {
+  const { server, puts } = resumableServer(({ req, res, status, end, accept }) => {
+    if (status) return json(res, 200, { id: 'big' })
+    if (end !== 614399) return accept()
+    req.socket.destroy()
+  })
+
+  const file = await driveFor(await server, { chunkBytes: 256 * 1024 })
+    .upload({ filePath: fileOfSize(614400), name: 'audio.wav', parentId: 'p' })
+
+  assert.equal(file.id, 'big')
+  assert.deepEqual(puts, [
+    'bytes 0-262143/614400',
+    'bytes 262144-524287/614400',
+    'bytes 524288-614399/614400',
+    'bytes */614400'
+  ])
+})
+
+test('chunks that Drive keeps answering without progress give up after the retries', async () => {
+  const { server, puts } = resumableServer(({ res, status, accept, attempt }) => {
+    if (status) return res.writeHead(308, { Range: 'bytes=0-262143' }).end()
+    if (attempt === 1) return accept()
+    if (attempt > 10) return json(res, 400, { error: { message: 'endless loop' } })
+    res.writeHead(308, { Range: 'bytes=0-262143' }).end()
+  })
+
+  await assert.rejects(
+    driveFor(await server, { chunkBytes: 256 * 1024, retries: 2 }).upload({ filePath: fileOfSize(614400), name: 'a.wav', parentId: 'p' }),
+    /stopped accepting/
+  )
+  assert.equal(puts.length, 4)
+})
+
+test('aborting an upload stops it before the next chunk', async () => {
+  const { server, puts } = resumableServer(({ res, status, accept, lastReceived }) => {
+    if (status) return answerStatus(res, lastReceived)
+    accept()
+  })
+  const controller = new AbortController()
+
+  await assert.rejects(
+    driveFor(await server, { chunkBytes: 256 * 1024 }).upload({
+      filePath: fileOfSize(614400),
+      name: 'audio.wav',
+      parentId: 'p',
+      signal: controller.signal,
+      onProgress: (fraction) => {
+        if (fraction > 0 && fraction < 1) controller.abort(new Error('cancelled'))
+      }
+    }),
+    { message: 'cancelled' }
+  )
+  assert.equal(puts.length, 1)
+})
+
+test('aborting a download stops it and leaves no partial file', async () => {
+  const server = await fakeApi((req, res) => {
+    res.writeHead(200, { 'Content-Length': 14 })
+    res.write('partial')
+    setTimeout(() => res.end('-ending'), 300)
+  })
+  const destPath = path.join(tempDir(), 'out.md')
+  const controller = new AbortController()
+
+  await assert.rejects(driveFor(server).download('f1', destPath, () => controller.abort(new Error('cancelled')), controller.signal))
+  assert.equal(fs.existsSync(destPath), false)
+})
+
 test('a download that fails mid-stream leaves no partial file', async () => {
   const server = await fakeApi((req, res) => {
     res.writeHead(200, { 'Content-Length': 100 })

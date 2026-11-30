@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fakeDrive } from './fake-drive.js'
 import { backupRound, changedFiles, createScheduler, createSerialQueue, emptyManifest, ensureRoot, loadManifest, rememberDeleted, restorableMeetings, restoreMeetings, saveManifest } from '../src/backup.js'
 
 const MEETING = '2026-11-30 14-02-11'
@@ -22,78 +23,6 @@ function writeMeeting(notesDir, id, files) {
 
 function audioOfMinutes(minutes) {
   return Buffer.alloc(44 + minutes * 60 * 16000 * 2)
-}
-
-function fakeDrive() {
-  let nextId = 1
-  const items = new Map()
-  const uploads = []
-  const removals = []
-  const failOnce = new Set()
-  const failDownloadOnce = new Set()
-  const contents = new Map()
-  const matches = (q, key, value) => q.includes(`key='${key}' and value='${value}'`)
-
-  const drive = {
-    items,
-    uploads,
-    removals,
-    failOnce,
-    failDownloadOnce,
-    async findFiles(q) {
-      const parent = q.match(/'([^']+)' in parents/)?.[1]
-      const foldersOnly = q.includes('mimeType')
-      const meetingId = q.match(/key='meetingId' and value='([^']+)'/)?.[1]
-      return [...items.values()].filter((item) => {
-        if (item.trashed) return false
-        if (parent && item.parentId !== parent) return false
-        if (foldersOnly && !item.folder) return false
-        if (meetingId) return item.appProperties?.meetingId === meetingId
-        if (matches(q, 'role', 'root')) return item.appProperties?.role === 'root' && item.appProperties?.app === 'free-ai-note-taker'
-        return Boolean(parent)
-      }).map(({ parentId, trashed, ...file }) => file)
-    },
-    async createFolder({ name, parentId, appProperties }) {
-      const id = `id${nextId++}`
-      items.set(id, { id, name, parentId, appProperties: { ...appProperties }, folder: true })
-      return { id, name, appProperties }
-    },
-    async updateAppProperties(fileId, appProperties) {
-      const item = items.get(fileId)
-      if (!item) throw Object.assign(new Error('not found'), { status: 404 })
-      item.appProperties = { ...item.appProperties, ...appProperties }
-    },
-    async upload({ filePath, name, parentId, fileId, onProgress }) {
-      if (failOnce.delete(name)) throw Object.assign(new Error('network down'), { status: 503 })
-      const content = fs.readFileSync(filePath)
-      const md5Checksum = crypto.createHash('md5').update(content).digest('hex')
-      if (!fileId && !items.has(parentId)) throw Object.assign(new Error('not found'), { status: 404 })
-      if (fileId && !items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
-      const id = fileId ?? `id${nextId++}`
-      const previous = items.get(id)
-      items.set(id, { id, name, parentId: previous?.parentId ?? parentId, md5Checksum, size: String(content.length) })
-      contents.set(id, content)
-      uploads.push(name)
-      onProgress?.(1)
-      return { id, name, md5Checksum }
-    },
-    async download(fileId, destPath, onProgress) {
-      const item = items.get(fileId)
-      if (!item) throw Object.assign(new Error('not found'), { status: 404 })
-      if (failDownloadOnce.delete(item.name)) throw Object.assign(new Error('network down'), { status: 503 })
-      fs.writeFileSync(destPath, contents.get(fileId))
-      onProgress?.(1)
-    },
-    async remove(fileId) {
-      if (!items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
-      removals.push(items.get(fileId).name)
-      items.delete(fileId)
-    },
-    namesIn(folderId) {
-      return [...items.values()].filter((item) => item.parentId === folderId).map((item) => item.name).sort()
-    },
-  }
-  return drive
 }
 
 function rootOf(drive) {
@@ -406,6 +335,18 @@ test('an aborted signal stops the round with its reason', async () => {
 
   await assert.rejects(round(drive, notesDir, manifest, { signal: controller.signal }), { message: 'cancelled' })
   assert.deepEqual(drive.uploads, [])
+})
+
+test('the round and the restore hand their signal to every transfer', async () => {
+  const context = setup()
+  const controller = new AbortController()
+  await round(context.drive, context.notesDir, context.manifest, { signal: controller.signal })
+  fs.rmSync(context.meetingDir, { recursive: true })
+
+  await restore(context, { signal: controller.signal })
+
+  assert.equal(context.drive.signals.length, 6)
+  assert.ok(context.drive.signals.every((signal) => signal === controller.signal))
 })
 
 test('the manifest round-trips through an atomic save', () => {
