@@ -197,3 +197,37 @@ test('the token provider can be forced to refresh', async () => {
   assert.equal(await getAccessToken({ force: true }), 'access-2')
   assert.equal(requests.length, 2)
 })
+
+async function signInThroughBrowser({ endpoints, callbackParams }) {
+  let pageRead
+  const attempt = signIn({
+    credentials,
+    endpoints,
+    openBrowser: async (url) => {
+      const params = new URL(url).searchParams
+      const callback = new URL(params.get('redirect_uri'))
+      callback.searchParams.set('state', params.get('state'))
+      for (const [key, value] of Object.entries(callbackParams)) callback.searchParams.set(key, value)
+      pageRead = fetch(callback).then((response) => response.text())
+    }
+  })
+  await assert.rejects(attempt)
+  return pageRead
+}
+
+test('the sign-in tab is told when the token exchange fails', async () => {
+  const { serverPromise } = fakeTokenServer(() => ({ status: 400, body: { error: 'invalid_client' } }))
+  const tokenServer = await serverPromise
+
+  const pageText = await signInThroughBrowser({
+    endpoints: { token: `${tokenServer.url}/token` },
+    callbackParams: { code: 'abc' }
+  })
+
+  assert.match(pageText, /failed/i)
+})
+
+test('the sign-in tab is told when consent is denied', async () => {
+  const pageText = await signInThroughBrowser({ callbackParams: { error: 'access_denied' } })
+  assert.match(pageText, /failed/i)
+})

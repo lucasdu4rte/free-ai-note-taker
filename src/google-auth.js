@@ -11,12 +11,28 @@ const DEFAULT_ENDPOINTS = {
   revoke: 'https://oauth2.googleapis.com/revoke'
 }
 
-const CALLBACK_PAGE = `<!doctype html>
+const page = (portuguese, english) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Free AI Note Taker</title></head>
 <body style="font-family:sans-serif;text-align:center;margin-top:20vh">
-<p>Pronto! Você já pode fechar esta aba e voltar ao app.</p>
-<p>Done! You can close this tab and go back to the app.</p>
+<p>${portuguese}</p>
+<p>${english}</p>
 </body></html>`
+
+const SUCCESS_PAGE = page(
+  'Pronto! Você já pode fechar esta aba e voltar ao app.',
+  'Done! You can close this tab and go back to the app.'
+)
+const FAILURE_PAGE = page(
+  'Não foi possível entrar com o Google. Volte ao app e tente de novo.',
+  'Google sign-in failed. Go back to the app and try again.'
+)
+
+function sendPage(res, ok) {
+  return new Promise((resolve) => {
+    res.once('close', resolve)
+    res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' }).end(ok ? SUCCESS_PAGE : FAILURE_PAGE)
+  })
+}
 
 export function oauthCredentials({ env = process.env, file } = {}) {
   const fromEnv = { clientId: env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET }
@@ -86,17 +102,14 @@ function waitForCallback({ server, state, signal, timeoutMs }) {
         return
       }
       if (params.get('state') !== state) {
-        res.writeHead(400).end()
-        reject(new Error('Google sign-in returned an unexpected state'))
+        sendPage(res, false).then(() => reject(new Error('Google sign-in returned an unexpected state')))
         return
       }
       if (params.has('error')) {
-        res.writeHead(400).end()
-        reject(new Error(`Google sign-in failed: ${params.get('error')}`))
+        sendPage(res, false).then(() => reject(new Error(`Google sign-in failed: ${params.get('error')}`)))
         return
       }
-      const respond = () => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(CALLBACK_PAGE)
-      resolve({ code: params.get('code'), respond })
+      resolve({ code: params.get('code'), respond: (ok) => sendPage(res, ok) })
     })
     server.once('close', () => clearTimeout(timer))
   })
@@ -121,8 +134,11 @@ export async function signIn({ credentials, openBrowser, endpoints = {}, timeout
       redirect_uri: redirectUri,
       client_id: credentials.clientId,
       client_secret: credentials.clientSecret
+    }).catch(async (error) => {
+      await respond(false)
+      throw error
     })
-    respond()
+    await respond(true)
     return { refreshToken: tokens.refresh_token, accessToken: tokens.access_token, expiresAt: expiryOf(tokens, Date.now()) }
   } finally {
     server.closeAllConnections()
