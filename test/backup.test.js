@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { backupRound, changedFiles, emptyManifest, ensureRoot, loadManifest, saveManifest } from '../src/backup.js'
+import { backupRound, changedFiles, emptyManifest, ensureRoot, loadManifest, rememberDeleted, restorableMeetings, restoreMeetings, saveManifest } from '../src/backup.js'
 
 const MEETING = '2026-11-30 14-02-11'
 const APP_PROPERTIES = { app: 'free-ai-note-taker', role: 'root' }
@@ -30,6 +30,8 @@ function fakeDrive() {
   const uploads = []
   const removals = []
   const failOnce = new Set()
+  const failDownloadOnce = new Set()
+  const contents = new Map()
   const matches = (q, key, value) => q.includes(`key='${key}' and value='${value}'`)
 
   const drive = {
@@ -37,6 +39,7 @@ function fakeDrive() {
     uploads,
     removals,
     failOnce,
+    failDownloadOnce,
     async findFiles(q) {
       const parent = q.match(/'([^']+)' in parents/)?.[1]
       const foldersOnly = q.includes('mimeType')
@@ -69,9 +72,17 @@ function fakeDrive() {
       const id = fileId ?? `id${nextId++}`
       const previous = items.get(id)
       items.set(id, { id, name, parentId: previous?.parentId ?? parentId, md5Checksum, size: String(content.length) })
+      contents.set(id, content)
       uploads.push(name)
       onProgress?.(1)
       return { id, name, md5Checksum }
+    },
+    async download(fileId, destPath, onProgress) {
+      const item = items.get(fileId)
+      if (!item) throw Object.assign(new Error('not found'), { status: 404 })
+      if (failDownloadOnce.delete(item.name)) throw Object.assign(new Error('network down'), { status: 503 })
+      fs.writeFileSync(destPath, contents.get(fileId))
+      onProgress?.(1)
     },
     async remove(fileId) {
       if (!items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
@@ -388,4 +399,129 @@ test('the manifest round-trips through an atomic save', () => {
 
   assert.deepEqual(loadManifest(file), manifest)
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['drive-backup.json'])
+})
+
+async function backedUpThenDeletedLocally(files) {
+  const context = setup(files)
+  await round(context.drive, context.notesDir, context.manifest)
+  fs.rmSync(context.meetingDir, { recursive: true })
+  return context
+}
+
+const restore = (context, options = {}) => restoreMeetings({ ...context, ids: [MEETING], ...options })
+
+test('only complete meetings missing here are restorable', async () => {
+  const context = await backedUpThenDeletedLocally()
+  const { drive, notesDir, manifest } = context
+  writeMeeting(notesDir, '2026-11-29 09-00-00', { 'transcricao.md': 'x' })
+  await round(drive, notesDir, manifest)
+  await drive.createFolder({ name: '2026-11-28 09-00-00', parentId: manifest.rootFolderId, appProperties: { meetingId: '2026-11-28 09-00-00', complete: 'false' } })
+
+  const list = await restorableMeetings({ drive, manifest, notesDir })
+
+  assert.deepEqual(list, [{ id: MEETING, folderId: folderOf(drive, MEETING).id, title: 'Weekly sync', minutes: 2, bytes: 44 + 2 * 60 * 16000 * 2 + 5 + 41, deletedHere: false }])
+})
+
+test('restorable meetings are listed from newest to oldest', async () => {
+  const { drive, notesDir, manifest } = await backedUpThenDeletedLocally()
+  writeMeeting(notesDir, '2026-12-01 10-00-00', { 'transcricao.md': 'x' })
+  await round(drive, notesDir, manifest)
+  fs.rmSync(path.join(notesDir, '2026-12-01 10-00-00'), { recursive: true })
+
+  const list = await restorableMeetings({ drive, manifest, notesDir })
+
+  assert.deepEqual(list.map((meeting) => meeting.id), ['2026-12-01 10-00-00', MEETING])
+  assert.equal(list[0].title, '')
+})
+
+test('meetings deleted here are flagged', async () => {
+  const { drive, notesDir, manifest } = await backedUpThenDeletedLocally()
+  rememberDeleted(manifest, MEETING)
+  rememberDeleted(manifest, MEETING)
+
+  const [meeting] = await restorableMeetings({ drive, manifest, notesDir })
+
+  assert.deepEqual(manifest.deletedHere, [MEETING])
+  assert.equal(meeting.deletedHere, true)
+})
+
+test('a new install restores everything', async () => {
+  const { drive, notesDir } = await backedUpThenDeletedLocally()
+
+  const list = await restorableMeetings({ drive, manifest: emptyManifest(), notesDir })
+
+  assert.deepEqual(list.map((meeting) => [meeting.id, meeting.deletedHere]), [[MEETING, false]])
+})
+
+test('restoring downloads every file, records the manifest and un-flags the deletion', async () => {
+  const context = await backedUpThenDeletedLocally()
+  rememberDeleted(context.manifest, MEETING)
+  const progress = []
+
+  const result = await restore(context, { onProgress: (event) => progress.push(event) })
+
+  assert.deepEqual(result, { restored: [MEETING] })
+  const dir = path.join(context.notesDir, MEETING)
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.equal(fs.readFileSync(path.join(dir, 'transcricao.md'), 'utf8'), 'hello')
+  assert.deepEqual(context.manifest.deletedHere, [])
+  const entry = context.manifest.meetings[MEETING]
+  assert.equal(entry.complete, true)
+  assert.equal(entry.folderId, folderOf(context.drive, MEETING).id)
+  assert.equal(entry.files['transcricao.md'].mtimeMs, fs.statSync(path.join(dir, 'transcricao.md')).mtimeMs)
+  assert.ok(progress.some((event) => event.meeting === MEETING && event.index === 1 && event.total === 1 && event.file === 'audio.wav' && event.fraction === 1))
+})
+
+test('restored meetings are not uploaded again', async () => {
+  const context = await backedUpThenDeletedLocally()
+  await restore(context)
+  context.drive.uploads.length = 0
+  const patches = []
+  const updateAppProperties = context.drive.updateAppProperties
+  context.drive.updateAppProperties = (...args) => {
+    patches.push(args)
+    return updateAppProperties(...args)
+  }
+
+  const result = await round(context.drive, context.notesDir, context.manifest)
+
+  assert.deepEqual(context.drive.uploads, [])
+  assert.deepEqual(patches, [])
+  assert.deepEqual(result, { meetings: 0, files: 0 })
+})
+
+test('an interrupted restore leaves no meeting folder and is retried cleanly', async () => {
+  const context = await backedUpThenDeletedLocally()
+  context.drive.failDownloadOnce.add('transcricao.md')
+
+  await assert.rejects(restore(context), { status: 503 })
+
+  assert.ok(!fs.existsSync(path.join(context.notesDir, MEETING)))
+  assert.ok(fs.existsSync(path.join(context.notesDir, `.${MEETING}.part`)))
+
+  const result = await restore(context)
+
+  assert.deepEqual(result, { restored: [MEETING] })
+  assert.deepEqual(fs.readdirSync(context.notesDir), [MEETING])
+})
+
+test('an existing meeting is never overwritten', async () => {
+  const context = await backedUpThenDeletedLocally()
+  writeMeeting(context.notesDir, MEETING, { 'transcricao.md': 'local edit' })
+
+  assert.deepEqual(await restorableMeetings(context), [])
+  const result = await restore(context)
+
+  assert.deepEqual(result, { restored: [] })
+  assert.equal(fs.readFileSync(path.join(context.notesDir, MEETING, 'transcricao.md'), 'utf8'), 'local edit')
+})
+
+test('an aborted restore stops with its reason and keeps the meeting out', async () => {
+  const context = await backedUpThenDeletedLocally()
+  const controller = new AbortController()
+  controller.abort(new Error('cancelled'))
+
+  await assert.rejects(restore(context, { signal: controller.signal }), { message: 'cancelled' })
+
+  assert.ok(!fs.existsSync(path.join(context.notesDir, MEETING)))
 })

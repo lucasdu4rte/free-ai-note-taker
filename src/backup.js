@@ -196,3 +196,64 @@ export async function backupRound({ drive, notesDir, manifest, includeAudio, ski
   }
   return summary
 }
+
+export function rememberDeleted(manifest, id) {
+  if (!manifest.deletedHere.includes(id)) manifest.deletedHere.push(id)
+}
+
+const partDirOf = (notesDir, id) => path.join(notesDir, `.${id}.part`)
+
+async function completeFoldersMissingHere({ drive, manifest, notesDir }) {
+  const rootId = await ensureRoot(drive, manifest)
+  const folders = await drive.findFiles(liveFoldersQuery(rootId))
+  return folders.filter((folder) => (
+    folder.appProperties?.complete === 'true' && MEETING_ID.test(folder.name) && !fs.existsSync(path.join(notesDir, folder.name))
+  ))
+}
+
+export async function restorableMeetings({ drive, manifest, notesDir }) {
+  const folders = await completeFoldersMissingHere({ drive, manifest, notesDir })
+  const meetings = []
+  for (const folder of folders) {
+    const files = await drive.findFiles(childrenQuery(folder.id))
+    meetings.push({
+      id: folder.name,
+      folderId: folder.id,
+      title: folder.appProperties.title ?? '',
+      minutes: Number(folder.appProperties.minutes) || 0,
+      bytes: files.reduce((sum, file) => sum + Number(file.size), 0),
+      deletedHere: manifest.deletedHere.includes(folder.name),
+    })
+  }
+  return meetings.sort((a, b) => b.id.localeCompare(a.id))
+}
+
+async function downloadMeeting({ drive, notesDir, folder, report, signal }) {
+  const partDir = partDirOf(notesDir, folder.name)
+  fs.rmSync(partDir, { recursive: true, force: true })
+  fs.mkdirSync(partDir, { recursive: true })
+  const files = (await drive.findFiles(childrenQuery(folder.id))).sort((a, b) => textFilesFirst(a.name, b.name))
+  const entry = { folderId: folder.id, complete: true, files: {} }
+  for (const file of files) {
+    throwIfAborted(signal)
+    const target = path.join(partDir, file.name)
+    report(file.name, 0)
+    await drive.download(file.id, target, (fraction) => report(file.name, fraction))
+    entry.files[file.name] = { fileId: file.id, md5: file.md5Checksum, size: Number(file.size), mtimeMs: fs.statSync(target).mtimeMs }
+  }
+  fs.renameSync(partDir, path.join(notesDir, folder.name))
+  return entry
+}
+
+export async function restoreMeetings({ drive, manifest, notesDir, ids, onProgress, signal }) {
+  const folders = (await completeFoldersMissingHere({ drive, manifest, notesDir })).filter((folder) => ids.includes(folder.name))
+  const restored = []
+  for (const [position, folder] of folders.entries()) {
+    throwIfAborted(signal)
+    const report = (file, fraction) => onProgress?.({ meeting: folder.name, index: position + 1, total: folders.length, file, fraction })
+    manifest.meetings[folder.name] = await downloadMeeting({ drive, notesDir, folder, report, signal })
+    manifest.deletedHere = manifest.deletedHere.filter((id) => id !== folder.name)
+    restored.push(folder.name)
+  }
+  return { restored }
+}
