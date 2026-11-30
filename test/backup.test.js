@@ -39,10 +39,12 @@ function fakeDrive() {
     failOnce,
     async findFiles(q) {
       const parent = q.match(/'([^']+)' in parents/)?.[1]
+      const foldersOnly = q.includes('mimeType')
       const meetingId = q.match(/key='meetingId' and value='([^']+)'/)?.[1]
       return [...items.values()].filter((item) => {
         if (item.trashed) return false
         if (parent && item.parentId !== parent) return false
+        if (foldersOnly && !item.folder) return false
         if (meetingId) return item.appProperties?.meetingId === meetingId
         if (matches(q, 'role', 'root')) return item.appProperties?.role === 'root' && item.appProperties?.app === 'free-ai-note-taker'
         return Boolean(parent)
@@ -88,7 +90,7 @@ function rootOf(drive) {
 }
 
 function folderOf(drive, id) {
-  return [...drive.items.values()].find((item) => item.appProperties?.meetingId === id)
+  return [...drive.items.values()].find((item) => item.appProperties?.meetingId === id && !item.trashed)
 }
 
 function round(drive, notesDir, manifest, options = {}) {
@@ -317,6 +319,23 @@ test('a meeting folder deleted on Drive is recreated with all its files', async 
   assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
   assert.equal(folder.appProperties.complete, 'true')
 })
+
+for (const [how, remove] of [['deleted', (drive, id) => drive.items.delete(id)], ['trashed', (drive, id) => { drive.items.get(id).trashed = true }]]) {
+  test(`an unchanged meeting whose Drive folder was ${how} is recreated`, async () => {
+    const { notesDir, drive, manifest } = setup()
+    await round(drive, notesDir, manifest)
+    const oldFolder = folderOf(drive, MEETING)
+    remove(drive, oldFolder.id)
+
+    const result = await round(drive, notesDir, manifest)
+
+    const folder = folderOf(drive, MEETING)
+    assert.notEqual(folder.id, oldFolder.id)
+    assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+    assert.equal(folder.appProperties.complete, 'true')
+    assert.deepEqual(result, { meetings: 1, files: 3 })
+  })
+}
 
 test('the title is cut to fit the 124 byte appProperties limit without splitting a character', async () => {
   const longTitle = 'é'.repeat(100)

@@ -12,6 +12,7 @@ const APP_PROPERTY_LIMIT_BYTES = 124
 
 const ROOT_QUERY = `appProperties has { key='role' and value='root' } and appProperties has { key='app' and value='${APP_ID}' } and trashed = false`
 const meetingFolderQuery = (rootId, id) => `appProperties has { key='meetingId' and value='${id}' } and '${rootId}' in parents and trashed = false`
+const liveFoldersQuery = (rootId) => `'${rootId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
 const childrenQuery = (folderId) => `'${folderId}' in parents and trashed = false`
 
 export const emptyManifest = () => ({ rootFolderId: null, meetings: {}, deletedHere: [] })
@@ -173,9 +174,17 @@ async function backupMeetingRecreatingLostFolder(options) {
   }
 }
 
+async function forgetMeetingsMissingFromDrive(drive, manifest) {
+  const liveFolderIds = new Set((await drive.findFiles(liveFoldersQuery(manifest.rootFolderId))).map((folder) => folder.id))
+  for (const [id, entry] of Object.entries(manifest.meetings)) {
+    if (!liveFolderIds.has(entry.folderId)) delete manifest.meetings[id]
+  }
+}
+
 export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = new Set(), onProgress, signal }) {
   const ids = listMeetingIds(notesDir).filter((id) => !skipIds.has(id))
   await ensureRoot(drive, manifest)
+  await forgetMeetingsMissingFromDrive(drive, manifest)
   const summary = { meetings: 0, files: 0 }
   for (const [position, id] of ids.entries()) {
     throwIfAborted(signal)
