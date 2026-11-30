@@ -215,6 +215,9 @@ export function rememberDeleted(manifest, id) {
 
 const partDirOf = (notesDir, id) => path.join(notesDir, `.${id}.part`)
 
+// Names come from Drive, where anyone with access to the folder can rename a file to something like ../../x.
+const isPlainFileName = (name) => typeof name === 'string' && !['', '.', '..'].includes(name) && path.basename(name) === name
+
 async function completeFoldersMissingHere({ drive, manifest, notesDir }) {
   const rootId = await ensureRoot(drive, manifest)
   const folders = await drive.findFiles(liveFoldersQuery(rootId))
@@ -246,7 +249,7 @@ async function downloadMeeting({ drive, notesDir, folder, report, signal }) {
   const partDir = partDirOf(notesDir, folder.meetingId)
   fs.rmSync(partDir, { recursive: true, force: true })
   fs.mkdirSync(partDir, { recursive: true })
-  const files = (await drive.findFiles(childrenQuery(folder.id))).sort((a, b) => textFilesFirst(a.name, b.name))
+  const files = (await drive.findFiles(childrenQuery(folder.id))).filter((file) => isPlainFileName(file.name)).sort((a, b) => textFilesFirst(a.name, b.name))
   const entry = { folderId: folder.id, complete: true, files: {} }
   for (const file of files) {
     throwIfAborted(signal)

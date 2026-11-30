@@ -502,6 +502,25 @@ test('an interrupted restore leaves no meeting folder and is retried cleanly', a
   assert.deepEqual(fs.readdirSync(context.notesDir), [MEETING])
 })
 
+test('a restore ignores Drive file names that would land outside the meeting folder', async () => {
+  const context = await backedUpThenDeletedLocally()
+  const folder = folderOf(context.drive, MEETING)
+  const unsafeNames = ['../../escaped.txt', 'nested/inside.txt', '..', '.', '']
+  for (const [index, name] of unsafeNames.entries()) {
+    const id = `unsafe${index}`
+    context.drive.items.set(id, { id, name, parentId: folder.id, md5Checksum: 'x', size: '4' })
+    context.drive.contents.set(id, Buffer.from('evil'))
+  }
+
+  const result = await restore(context)
+
+  assert.deepEqual(result, { restored: [MEETING] })
+  assert.deepEqual(fs.readdirSync(path.join(context.notesDir, MEETING)).sort(), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.deepEqual(fs.readdirSync(context.notesDir), [MEETING])
+  assert.ok(!fs.existsSync(path.join(path.dirname(context.notesDir), 'escaped.txt')))
+  assert.deepEqual(Object.keys(context.manifest.meetings[MEETING].files).sort(), ['audio.wav', 'resumo.md', 'transcricao.md'])
+})
+
 test('an existing meeting is never overwritten', async () => {
   const context = await backedUpThenDeletedLocally()
   writeMeeting(context.notesDir, MEETING, { 'transcricao.md': 'local edit' })
