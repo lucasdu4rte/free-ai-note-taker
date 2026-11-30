@@ -183,3 +183,28 @@ test('an import while a backup runs is refused', async () => {
   service.cancel()
   assert.deepEqual(await round, { cancelled: true })
 })
+
+test('a disconnect while the account is being saved does not bring the account back', async () => {
+  const encrypting = deferred()
+  const release = deferred()
+  let holdEncryption = false
+  const { service, accountFile } = harness({
+    encrypt: async (text) => {
+      if (holdEncryption) {
+        encrypting.resolve()
+        await release.promise
+      }
+      return `enc:${text}`
+    },
+  })
+  await service.status()
+  holdEncryption = true
+
+  const saving = service.setIncludeAudio(false)
+  await encrypting.promise
+  await service.disconnect()
+  release.resolve()
+  await saving
+
+  assert.equal(fs.existsSync(accountFile), false)
+})

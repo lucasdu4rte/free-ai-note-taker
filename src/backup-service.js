@@ -137,7 +137,9 @@ function createAvailableService({
   }
 
   async function saveAccount() {
-    const stored = { ...account, refreshToken: await encrypt(account.refreshToken) }
+    const saving = account
+    const stored = { ...saving, refreshToken: await encrypt(saving.refreshToken) }
+    if (account !== saving) return
     fs.mkdirSync(userDataDir, { recursive: true })
     fs.writeFileSync(accountFile, JSON.stringify(stored, null, 2))
   }
