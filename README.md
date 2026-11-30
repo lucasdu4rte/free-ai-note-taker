@@ -12,6 +12,8 @@ Cada reunião vira uma pasta em `Documentos\Free AI Note Taker\<data hora>\` com
 
 Nas configurações dá para adicionar IAs reserva, que assumem o resto da reunião se a principal falhar ou passar do tempo limite (30 s por padrão, sem limite no Ollama), e reuniões longas são resumidas em partes de uns 15 minutos que depois viram uma única ata.
 
+**Backup e importação:** em Configurações > Backup e importação, conecte sua conta Google e o app copia cada reunião para a pasta "Free AI Note Taker" do seu Drive, sozinho, quando ela termina de processar e quando você muda algo nela (título, proteção, tarefas, idioma do resumo). O app só enxerga no Drive os arquivos que ele mesmo criou, e o áudio é opcional (~115 MB por hora de reunião). **Restaurar do Drive** traz de volta as reuniões que faltam neste computador, por exemplo depois de formatar ou trocar de PC: você escolhe quais, e as que você apagou aqui ficam de fora até pedir para mostrá-las. **Importar de uma pasta** copia reuniões de outra pasta (uma reunião ou uma pasta com várias) sem mexer nas que já existem.
+
 ## Serviços suportados
 
 | Etapa | Opção | Custo |
@@ -49,6 +51,8 @@ npm test
 ```
 
 Para incluir o teste do Parakeet local, aponte `MODELS_DIR` para a pasta de modelos que o app baixou (no macOS, `~/Library/Application Support/Free AI Note Taker/models`).
+
+**Backup no Google Drive:** quem gera o app precisa de um cliente OAuth próprio no Google Cloud. Rode `scripts/setup-google-drive.sh` uma vez: ele guia a criação do projeto e do cliente, grava `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET` no `.env` e, se você quiser, nos secrets do GitHub que o workflow `Build` usa. O `npm run dist:win` / `dist:mac` coloca essas credenciais em `src/google-oauth.json` (fora do git); sem elas, o instalador sai com o backup desligado. No `npm start`, o app lê as duas variáveis do ambiente (`set -a; source .env; set +a; npm start`).
 
 ## Gerar o instalador do Windows
 

@@ -185,6 +185,27 @@
       .test-btn { flex-shrink: 0; min-height: 30px; padding: 0 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-weight: 600; }
       .test-btn:hover:not(:disabled) { background: var(--hover); }
       #update-install { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+      .play-btn { display: flex; align-items: center; justify-content: center; width: 38px; padding: 0; }
+      .play-btn.loading svg { display: none; }
+      .play-btn.loading::before { margin-right: 0; }
+      .setting.suggested { background: var(--sel); }
+      .primary-btn, .suggested .play-btn { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+      .primary-btn:hover:not(:disabled), .suggested .play-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+      .restore-dialog { width: min(520px, calc(100vw - 48px)); max-height: min(620px, calc(100vh - 48px)); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: 0 16px 48px rgb(0 0 0 / 0.28); }
+      .restore-dialog[open] { display: flex; flex-direction: column; }
+      .restore-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+      .restore-head { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px 12px; }
+      .restore-head h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+      .restore-head p { font-size: 12px; }
+      .restore-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 14px; padding: 4px; border-radius: 10px; background: var(--group); display: flex; flex-direction: column; gap: 2px; }
+      .restore-list .empty { margin: 0 auto; padding: 20px; }
+      .restore-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+      .restore-item:hover { background: var(--hover); }
+      .restore-item.deleted .row-title { color: var(--muted); }
+      .restore-item input, .restore-toggle input { flex-shrink: 0; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); }
+      .restore-foot { display: flex; align-items: center; gap: 8px; padding: 14px 20px 18px; }
+      .restore-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+      .restore-toggle input { margin: 0; }
       .setting small.ok { color: var(--ok); }
       .setting small.busy { color: var(--accent); }
       .setting small.error { color: var(--rec); }
@@ -192,6 +213,7 @@
       .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); transition: transform 0.15s; }
       .setting input.switch:checked { border-color: var(--accent); background: var(--accent); }
       .switch:checked::after { transform: translateX(16px); }
+      .setting input.switch:disabled { opacity: 0.45; cursor: default; }
       .setting input.port { width: 100px; }
       .command-row { flex-wrap: wrap; padding-bottom: 12px; }
       .command-row code { flex-basis: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
@@ -311,6 +333,16 @@
             </div>
           </section>
           <section>
+            <h2 data-i18n="settings.backup">Backup e importação</h2>
+            <div class="group">
+              <div class="setting"><span data-i18n="backup.drive">Google Drive<small id="backup-account" role="status"></small></span><button type="button" id="backup-connect" class="test-btn"></button></div>
+              <label class="setting"><span data-i18n="backup.audio">Incluir o áudio<small id="backup-audio-hint"></small></span><input type="checkbox" id="backup-audio" class="switch" role="switch" /></label>
+              <div class="setting"><span data-i18n="backup.run">Fazer backup agora<small id="backup-result" role="status"></small></span><button type="button" id="backup-run" class="test-btn play-btn" aria-label="Fazer backup agora" title="Fazer backup agora" data-i18n-aria-label="backup.run" data-i18n-title="backup.run"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="backup-cancel" class="test-btn" hidden></button></div>
+              <div id="restore-row" class="setting"><span data-i18n="backup.restore">Restaurar do Drive<small id="restore-result" role="status"></small></span><button type="button" id="restore-open" class="test-btn play-btn" aria-label="Restaurar do Drive" title="Restaurar do Drive" data-i18n-aria-label="backup.restore" data-i18n-title="backup.restore"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="restore-cancel" class="test-btn" hidden></button></div>
+              <div class="setting"><span data-i18n="import.label">Importar de uma pasta<small id="import-result" role="status"></small></span><button type="button" id="import-folder" class="test-btn" data-i18n="import.choose">Escolher</button></div>
+            </div>
+          </section>
+          <section>
             <h2 data-i18n="settings.appearance">Aparência</h2>
             <div class="group">
               <div class="setting"><span data-i18n="uiLanguage.label">Idioma do app<small data-i18n="uiLanguage.hint">Menus, botões e mensagens</small></span><select id="ui-language"></select></div>
@@ -353,6 +385,19 @@
         </template>
       </div>
     </div>
+    <dialog id="restore-dialog" class="restore-dialog" aria-labelledby="restore-title" aria-describedby="restore-hint">
+      <header class="restore-head">
+        <h2 id="restore-title" data-i18n="backup.restore">Restaurar do Drive</h2>
+        <p id="restore-hint" class="muted" data-i18n="backup.restoreHint">Escolha as reuniões que voltam para este computador.</p>
+      </header>
+      <div id="restore-list" class="restore-list"></div>
+      <footer class="restore-foot">
+        <label id="restore-show-deleted-row" class="restore-toggle"><input type="checkbox" id="restore-show-deleted" /><span data-i18n="backup.showDeleted">mostrar apagadas aqui</span></label>
+        <span class="grow"></span>
+        <button type="button" id="restore-dismiss" class="test-btn" data-i18n="action.cancel">Cancelar</button>
+        <button type="button" id="restore-confirm" class="test-btn primary-btn"></button>
+      </footer>
+    </dialog>
     <script type="module" src="renderer.js"></script>
   </body>
 </html>
