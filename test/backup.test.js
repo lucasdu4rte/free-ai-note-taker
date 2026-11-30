@@ -62,6 +62,7 @@ function fakeDrive() {
       if (failOnce.delete(name)) throw Object.assign(new Error('network down'), { status: 503 })
       const content = fs.readFileSync(filePath)
       const md5Checksum = crypto.createHash('md5').update(content).digest('hex')
+      if (!fileId && !items.has(parentId)) throw Object.assign(new Error('not found'), { status: 404 })
       if (fileId && !items.has(fileId)) throw Object.assign(new Error('not found'), { status: 404 })
       const id = fileId ?? `id${nextId++}`
       const previous = items.get(id)
@@ -296,6 +297,23 @@ test('a file deleted on Drive is created again instead of failing the round', as
   await round(drive, notesDir, manifest)
 
   const folder = folderOf(drive, MEETING)
+  assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.equal(folder.appProperties.complete, 'true')
+})
+
+test('a meeting folder deleted on Drive is recreated with all its files', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  const rootId = manifest.rootFolderId
+  const oldFolder = folderOf(drive, MEETING)
+  for (const item of [...drive.items.values()]) if (item.id === oldFolder.id || item.parentId === oldFolder.id) drive.items.delete(item.id)
+
+  fs.writeFileSync(path.join(meetingDir, 'resumo.md'), '# Weekly sync\n\nchanged\n')
+  await round(drive, notesDir, manifest)
+
+  const folder = folderOf(drive, MEETING)
+  assert.notEqual(folder.id, oldFolder.id)
+  assert.equal(folder.parentId, rootId)
   assert.deepEqual(drive.namesIn(folder.id), ['audio.wav', 'resumo.md', 'transcricao.md'])
   assert.equal(folder.appProperties.complete, 'true')
 })

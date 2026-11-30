@@ -163,6 +163,16 @@ async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, repo
   return upload.length + remove.length
 }
 
+async function backupMeetingRecreatingLostFolder(options) {
+  try {
+    return await backupMeeting(options)
+  } catch (error) {
+    if (error.status !== 404) throw error
+    delete options.manifest.meetings[options.id]
+    return backupMeeting(options)
+  }
+}
+
 export async function backupRound({ drive, notesDir, manifest, includeAudio, skipIds = new Set(), onProgress, signal }) {
   const ids = listMeetingIds(notesDir).filter((id) => !skipIds.has(id))
   await ensureRoot(drive, manifest)
@@ -170,7 +180,7 @@ export async function backupRound({ drive, notesDir, manifest, includeAudio, ski
   for (const [position, id] of ids.entries()) {
     throwIfAborted(signal)
     const report = (file, fraction) => onProgress?.({ meeting: id, index: position + 1, total: ids.length, file, fraction })
-    const filesChanged = await backupMeeting({ drive, notesDir, manifest, id, includeAudio, report, signal })
+    const filesChanged = await backupMeetingRecreatingLostFolder({ drive, notesDir, manifest, id, includeAudio, report, signal })
     if (filesChanged === null) continue
     summary.meetings++
     summary.files += filesChanged
