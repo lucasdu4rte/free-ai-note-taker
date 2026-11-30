@@ -1,4 +1,5 @@
 // Pure code shared by the main process and the renderer, so it must not import Node or Electron modules.
+import { getLocale, t } from './i18n.js'
 
 export const STEPS = ['transcribe', 'clean', 'summarize']
 
@@ -79,13 +80,13 @@ export function acceleratorFromKey({ code, ctrlKey, metaKey, altKey, shiftKey })
   return [...modifiers.filter(Boolean), key].join('+')
 }
 
-const megabytes = (bytes) => `${(bytes / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+const megabytes = (bytes) => `${(bytes / 1e6).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 
 export const downloadSize = megabytes
 
 export function downloadProgressText({ transferred, total, bytesPerSecond }) {
   const left = Math.max(0, total - transferred)
-  const parts = [`${megabytes(transferred)} de ${megabytes(total)}`, `faltam ${megabytes(left)}`]
+  const parts = [t('progress.amount', { done: megabytes(transferred), total: megabytes(total) }), t('progress.left', { left: megabytes(left) })]
   if (bytesPerSecond > 0) parts.push(`${megabytes(bytesPerSecond)}/s`, `~${Math.ceil(left / bytesPerSecond)} s`)
   return parts.join(' · ')
 }

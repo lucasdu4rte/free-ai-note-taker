@@ -1,17 +1,19 @@
-import { LLM_PRESETS, TRANSCRIPTION_PRESETS, fromPreset, llmFromPreset } from './presets.js'
+import { LLM_PRESETS, TRANSCRIPTION_PRESETS, fromPreset, llmFromPreset, providerLabel } from './presets.js'
 import { STEPS, acceleratorFromKey, downloadProgressText, downloadSize, parseSummary, parseTranscript, stepStates } from './notes.js'
+import { CONTENT_LANGUAGES, UI_LANGUAGES, getLocale, languageLabel, setLocale, t } from './i18n.js'
+import { translateStatic } from './i18n-dom.js'
 
 const { api } = window
 const $ = (selector) => document.querySelector(selector)
 const PRESETS = { transcription: TRANSCRIPTION_PRESETS, llm: LLM_PRESETS }
 const SAVE_DELAY_MS = 400
 const SAVED_BADGE_MS = 2500
-const STEP_LABELS = { transcribe: 'Transcrição', clean: 'Revisão do texto', summarize: 'Resumo' }
+const stepLabel = (step) => t(`step.${step}`)
 const STEP_VIEWS = {
-  pending: { tone: '', text: () => 'Pendente', action: 'Processar' },
-  running: { tone: 'busy', text: (run) => run.detail || 'Em andamento' },
-  done: { tone: 'ok', text: () => 'Concluída' },
-  error: { tone: 'error', text: (run) => run.error, action: 'Tentar de novo' },
+  pending: { tone: '', text: () => t('step.pending'), action: () => t('step.process') },
+  running: { tone: 'busy', text: (run) => run.detail || t('step.running') },
+  done: { tone: 'ok', text: () => t('step.done') },
+  error: { tone: 'error', text: (run) => run.error, action: () => t('step.retry') },
 }
 const form = $('#settings-form')
 const transcriptionGroup = $('[data-section=transcription]')
@@ -32,6 +34,8 @@ let saveTimer
 let saveStateTimer
 let notice
 let llmProfiles = {}
+let settingsSummaryLanguage = ''
+let meetingSummaryLanguage = ''
 let comboCount = 0
 const combos = new WeakMap()
 
@@ -182,11 +186,11 @@ async function toggleRecording() {
   toggling = true
   $('#record').classList.add('loading')
   $('#record').disabled = true
-  $('#record-label').textContent = 'Salvando…'
+  $('#record-label').textContent = t('record.saving')
   try {
     await stopRecording()
   } catch (error) {
-    alert(`Não foi possível salvar a gravação: ${error.message}`)
+    alert(t('alert.saveRecording', { error: error.message }))
   } finally {
     toggling = false
     $('#record').classList.remove('loading')
@@ -206,7 +210,7 @@ async function startWithFeedback() {
     pendingStart = startRecording(attempt)
     recording = await pendingStart
   } catch (error) {
-    if (!(error instanceof StartCancelled)) alert(`Não foi possível gravar: ${error.message}`)
+    if (!(error instanceof StartCancelled)) alert(t('alert.record', { error: error.message }))
   } finally {
     if (starting === attempt) starting = undefined
     renderRecordState()
@@ -224,15 +228,15 @@ async function stopRecording() {
   recording = undefined
   await releaseAudio(context, streams)
   const id = await api.stopRecording()
-  if (!id) return showNotice('Gravação com menos de 3 s descartada')
+  if (!id) return showNotice('notice.tooShort')
   showView('meetings')
   await refreshList()
   await showMeeting(id)
   processMeeting(id, 'transcribe')
 }
 
-function showNotice(text) {
-  notice = text
+function showNotice(key) {
+  notice = key
   setTimeout(() => {
     notice = undefined
     renderRecordState()
@@ -245,7 +249,7 @@ async function processMeeting(id, from) {
   try {
     const { cancelled } = await api.processMeeting(id, from)
     runs.delete(id)
-    if (cancelled) showNotice('Processamento cancelado. Continue quando quiser.')
+    if (cancelled) showNotice('notice.cancelled')
   } catch (error) {
     runs.set(id, { step: runs.get(id).step, error: errorText(error) })
   }
@@ -266,29 +270,29 @@ function setRun(id, run) {
 }
 
 function appState() {
-  if (starting) return { label: 'Iniciando a gravação…', dot: 'busy' }
-  if (recording) return { label: 'Gravando', dot: 'rec' }
-  if ([...runs.keys()].some(isProcessing)) return { label: 'Processando', dot: 'busy' }
-  if (notice) return { label: notice, dot: 'warn' }
-  return { label: 'Pronto', dot: 'ok' }
+  if (starting) return { label: t('state.starting'), dot: 'busy' }
+  if (recording) return { label: t('state.recording'), dot: 'rec' }
+  if ([...runs.keys()].some(isProcessing)) return { label: t('state.processing'), dot: 'busy' }
+  if (notice) return { label: t(notice), dot: 'warn' }
+  return { label: t('state.ready'), dot: 'ok' }
 }
 
 function renderRecordState() {
   const state = appState()
   $('#record').classList.toggle('on', Boolean(recording))
   $('#record').classList.toggle('loading', Boolean(starting) || toggling)
-  $('#record').title = starting ? 'Clique para cancelar' : ''
+  $('#record').title = starting ? t('record.clickToCancel') : ''
   $('#record-label').textContent = recordLabel()
   $('#state').textContent = state.label
   $('#state-dot').className = `dot ${state.dot}`
   $('#update-install').disabled = state.dot !== 'ok'
-  $('#update-install').title = state.dot === 'ok' ? '' : 'Espere a gravação e o processamento terminarem'
+  $('#update-install').title = state.dot === 'ok' ? '' : t('update.waitIdle')
 }
 
 function recordLabel() {
-  if (starting) return 'Cancelar'
-  if (recording) return 'Parar'
-  return 'Gravar'
+  if (starting) return t('record.cancel')
+  if (recording) return t('record.stop')
+  return t('record.start')
 }
 
 function formatWhen(id) {
@@ -297,12 +301,12 @@ function formatWhen(id) {
   const today = new Date()
   const yesterday = new Date(Date.now() - 86_400_000)
   const hour = time.slice(0, 5).replace('-', ':')
-  if (date === today.toLocaleDateString('sv')) return `Hoje, ${hour}`
-  if (date === yesterday.toLocaleDateString('sv')) return `Ontem, ${hour}`
-  return `${day.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}, ${hour}`
+  if (date === today.toLocaleDateString('sv')) return t('when.today', { time: hour })
+  if (date === yesterday.toLocaleDateString('sv')) return t('when.yesterday', { time: hour })
+  return `${day.toLocaleDateString(getLocale(), { weekday: 'short', day: '2-digit', month: '2-digit' })}, ${hour}`
 }
 
-const titleOf = (meeting) => meeting.title || `Reunião de ${formatWhen(meeting.id)}`
+const titleOf = (meeting) => meeting.title || t('meeting.untitled', { when: formatWhen(meeting.id) })
 
 function dotClass(meeting) {
   if (isProcessing(meeting.id)) return 'dot busy'
@@ -311,8 +315,8 @@ function dotClass(meeting) {
 
 function previewOf(meeting) {
   const run = runs.get(meeting.id)
-  if (isProcessing(meeting.id)) return run.detail || STEP_LABELS[run.step]
-  return meeting.preview || 'Sem resumo ainda'
+  if (isProcessing(meeting.id)) return run.detail || stepLabel(run.step)
+  return meeting.preview || t('meeting.noSummaryYet')
 }
 
 const selectedMeeting = () => meetings.find((m) => m.id === selectedId)
@@ -328,7 +332,7 @@ function renderList() {
   $('#count').textContent = meetings.length || ''
   $('#no-meeting').hidden = Boolean(selectedId)
   if (!visible.length) {
-    $('#meetings').replaceChildren(el('p', { className: 'empty', textContent: query ? 'Nada encontrado.' : 'Nenhuma reunião ainda.' }))
+    $('#meetings').replaceChildren(el('p', { className: 'empty', textContent: t(query ? 'list.noMatch' : 'list.empty') }))
     return
   }
   $('#meetings').replaceChildren(
@@ -359,13 +363,15 @@ async function showMeeting(id) {
   const meeting = meetings.find((m) => m.id === id)
   if (!meeting) return
   selectedId = id
-  const { summary, transcript, audioUrl, done } = await api.readMeeting(id)
+  const { summary, transcript, audioUrl, done, summaryLanguage } = await api.readMeeting(id)
   summaryText = summary
   transcriptText = transcript
   doneSteps = done
+  meetingSummaryLanguage = summaryLanguage
   $('#meeting').hidden = false
   $('#title').textContent = titleOf(meeting)
   $('#meta').textContent = `${formatWhen(id)} · ${meeting.minutes} min`
+  renderMeetingSummaryLanguage()
   renderSteps()
   renderPlayer(audioUrl)
   renderSummary(id, summary)
@@ -385,18 +391,19 @@ function renderPlayer(audioUrl) {
 const LOCK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>'
 
 function lockIcon() {
-  const icon = el('span', { className: 'row-lock', role: 'img', ariaLabel: 'Protegida', title: 'Protegida contra exclusão' })
+  const icon = el('span', { className: 'row-lock', role: 'img', ariaLabel: t('lock.badge'), title: t('lock.protect') })
   icon.innerHTML = LOCK_SVG
   return icon
 }
 
 function renderLock() {
   const locked = Boolean(selectedMeeting()?.locked)
-  const label = locked ? 'Desproteger (permite excluir)' : 'Proteger contra exclusão'
+  const label = t(locked ? 'lock.unprotect' : 'lock.protect')
   $('#lock').setAttribute('aria-pressed', String(locked))
   $('#lock').setAttribute('aria-label', label)
   $('#lock').title = label
-  $('#delete').title = locked ? 'Reunião protegida: desproteja para excluir' : 'Excluir reunião'
+  $('#delete').title = t(locked ? 'meeting.deleteLocked' : 'meeting.delete')
+  $('#delete').ariaLabel = t('meeting.delete')
 }
 
 async function toggleLock(id) {
@@ -417,6 +424,8 @@ function renderSteps() {
   $('#process').disabled = !idle || !doneSteps.includes('transcribe')
   $('#process').classList.toggle('loading', !idle)
   $('#delete').disabled = !idle || Boolean(selectedMeeting()?.locked)
+  $('#meeting-summary-language').disabled = !idle
+  syncCombobox($('#meeting-summary-language'))
   renderLock()
 }
 
@@ -425,10 +434,10 @@ const cancelButtons = new Map()
 
 function cancelButton(id) {
   if (cancelButtons.has(id)) return cancelButtons.get(id)
-  const cancel = el('button', { type: 'button', className: 'test-btn', textContent: 'Cancelar' })
+  const cancel = el('button', { type: 'button', className: 'test-btn', textContent: t('action.cancel') })
   cancel.onclick = () => {
     cancel.disabled = true
-    cancel.textContent = 'Cancelando…'
+    cancel.textContent = t('action.cancelling')
     api.cancelProcessing(id)
   }
   cancelButtons.set(id, cancel)
@@ -438,7 +447,7 @@ function cancelButton(id) {
 function stepAction(id, step, state, withAction) {
   if (state === 'running') return cancelButton(id)
   if (!withAction) return undefined
-  return el('button', { type: 'button', className: 'test-btn', textContent: STEP_VIEWS[state].action, onclick: () => processMeeting(id, step) })
+  return el('button', { type: 'button', className: 'test-btn', textContent: STEP_VIEWS[state].action(), onclick: () => processMeeting(id, step) })
 }
 
 function stepRow(id, step, state, run, withAction) {
@@ -446,7 +455,7 @@ function stepRow(id, step, state, run, withAction) {
   const detail = el('small', { className: view.tone, textContent: view.text(run) })
   if (state === 'error') detail.role = 'alert'
   const action = stepAction(id, step, state, withAction)
-  return el('li', { className: 'setting' }, el('span', {}, STEP_LABELS[step], detail), action)
+  return el('li', { className: 'setting' }, el('span', {}, stepLabel(step), detail), action)
 }
 
 function renderSummary(id, markdown) {
@@ -455,7 +464,7 @@ function renderSummary(id, markdown) {
       el(
         'div',
         { className: 'card no-summary' },
-        el('p', { textContent: 'Ainda sem resumo. A transcrição bruta fica na aba Transcrição quando existir.' }),
+        el('p', { textContent: t('summary.empty') }),
       ),
     )
     return
@@ -496,7 +505,7 @@ function taskRow(id, item) {
 function renderTranscript(transcript) {
   const lines = parseTranscript(transcript)
   if (!lines.length) {
-    $('#panel-transcript').replaceChildren(el('p', { className: 'muted', textContent: 'Ainda sem transcrição.' }))
+    $('#panel-transcript').replaceChildren(el('p', { className: 'muted', textContent: t('transcript.empty') }))
     return
   }
   $('#panel-transcript').replaceChildren(
@@ -504,7 +513,7 @@ function renderTranscript(transcript) {
   )
 }
 
-const copyLabel = () => (tab === 'summary' ? 'Copiar resumo' : 'Copiar transcrição')
+const copyLabel = () => t(tab === 'summary' ? 'copy.summary' : 'copy.transcript')
 
 function renderTab() {
   for (const [name, button, panel] of [
@@ -526,6 +535,20 @@ function showView(view) {
   document.querySelectorAll('.nav').forEach((button) => button.classList.toggle('on', button.dataset.view === view))
 }
 
+function writeTranscriptionConfig(config) {
+  writeConfig(transcriptionGroup, config)
+  renderAudioLanguageAvailability()
+}
+
+// Parakeet has no language option: it detects the language of each stretch of speech by itself.
+function renderAudioLanguageAvailability() {
+  const local = readConfig(transcriptionGroup).provider === 'local'
+  const language = transcriptionGroup.querySelector('[name=language]')
+  language.disabled = local
+  syncCombobox(language)
+  $('#audio-language-hint').textContent = t(local ? 'audioLanguage.localHint' : 'audioLanguage.hint')
+}
+
 function writeConfig(group, config) {
   for (const input of group.querySelectorAll('[name]')) input.value = config[input.name] ?? ''
   group.querySelectorAll('select').forEach(syncCombobox)
@@ -536,7 +559,51 @@ function readConfig(group) {
   return Object.fromEntries([...group.querySelectorAll('[name]')].map((input) => [input.name, input.value.trim()]))
 }
 
-const providerOptions = (presets) => Object.entries(presets).map(([value, { label }]) => new Option(label, value))
+const providerOptions = (presets) => Object.keys(presets).map((value) => new Option(providerLabel(presets, value), value))
+
+function renderProviderOptions() {
+  for (const select of form.querySelectorAll('select[name=provider]')) {
+    const presets = select.closest('[data-section]').dataset.section === 'llm' ? LLM_PRESETS : TRANSCRIPTION_PRESETS
+    for (const option of select.options) option.text = providerLabel(presets, option.value)
+  }
+}
+
+const sortedLanguageOptions = () => CONTENT_LANGUAGES.map((code) => new Option(languageLabel(code), code)).sort((a, b) => a.text.localeCompare(b.text, getLocale()))
+const summaryLanguageName = (code) => (code ? languageLabel(code) : t('summaryLanguage.auto'))
+
+function fillSelect(select, options, value) {
+  select.replaceChildren(...options)
+  select.value = value
+  syncCombobox(select)
+}
+
+function renderLanguageOptions() {
+  const audioLanguage = transcriptionGroup.querySelector('[name=language]')
+  fillSelect(audioLanguage, [new Option(t('audioLanguage.auto'), ''), ...sortedLanguageOptions()], audioLanguage.value)
+  fillSelect($('#summary-language'), [new Option(t('summaryLanguage.auto'), ''), ...sortedLanguageOptions()], settingsSummaryLanguage)
+  fillSelect($('#ui-language'), [new Option(t('uiLanguage.system'), 'system'), ...Object.entries(UI_LANGUAGES).map(([locale, name]) => new Option(name, locale))], uiLanguagePreference)
+  renderMeetingSummaryLanguage()
+}
+
+function renderMeetingSummaryLanguage() {
+  const options = [new Option(t('summaryLanguage.default', { language: summaryLanguageName(settingsSummaryLanguage) }), ''), new Option(t('summaryLanguage.auto'), 'auto'), ...sortedLanguageOptions()]
+  fillSelect($('#meeting-summary-language'), options, meetingSummaryLanguage)
+}
+
+// Changing the language of a meeting that already has its reviewed text rewrites only the summary.
+async function changeMeetingSummaryLanguage() {
+  const id = selectedId
+  const choice = $('#meeting-summary-language').value
+  try {
+    await api.setMeetingSummaryLanguage(id, choice)
+  } catch (error) {
+    showSaveState(t('save.failed', { error: errorText(error) }), true)
+    renderMeetingSummaryLanguage()
+    return
+  }
+  meetingSummaryLanguage = choice
+  if (doneSteps.includes('clean') && !isProcessing(id)) processMeeting(id, 'summarize')
+}
 
 function renderLlmGroups(configs) {
   $('#llm-groups').replaceChildren(...configs.map(llmGroup))
@@ -594,24 +661,21 @@ function upgradeSelects(root) {
 
 const CHEVRON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></svg>'
 
-const configuredBadge = (option) => (option.dataset.configured === 'true' ? el('span', { className: 'combo-badge', textContent: 'configurado' }) : undefined)
+const configuredBadge = (option) => (option.dataset.configured === 'true' ? el('span', { className: 'combo-badge', textContent: t('combo.configured') }) : undefined)
 
 // Stands in for a hidden <select>, which keeps the value: picking an option sets it and fires the same input and change events.
 // Lists long enough to scan get a search field; short ones take the keys on the list itself.
 function combobox(select) {
-  const label = fieldLabel(select)
   const listId = `combo-${++comboCount}`
   const trigger = el('button', { type: 'button', className: 'combo-trigger' })
   trigger.setAttribute('aria-haspopup', 'listbox')
   trigger.setAttribute('aria-expanded', 'false')
-  const search = el('input', { className: 'combo-search', placeholder: 'Buscar…', autocomplete: 'off', spellcheck: false })
+  const search = el('input', { className: 'combo-search', autocomplete: 'off', spellcheck: false })
   search.setAttribute('role', 'combobox')
-  search.setAttribute('aria-label', `Buscar ${label.toLowerCase()}`)
   search.setAttribute('aria-controls', listId)
   search.setAttribute('aria-expanded', 'true')
   search.setAttribute('aria-autocomplete', 'list')
   const list = el('ul', { id: listId, className: 'combo-list', role: 'listbox', tabIndex: -1 })
-  list.setAttribute('aria-label', label)
   const popup = el('div', { className: 'combo-popup', hidden: true }, search, list)
   const combo = el('div', { className: 'combo' }, trigger, popup)
   let active = 0
@@ -621,14 +685,20 @@ function combobox(select) {
   const matches = () => [...select.options].filter((option) => option.text.toLowerCase().includes(search.value.trim().toLowerCase()))
   const optionId = (option) => `${listId}-${[...select.options].indexOf(option)}`
 
+  // Labels are read on every render, so a change of the app language reaches them.
   function renderTrigger() {
+    const label = fieldLabel(select)
+    search.placeholder = t('combo.search')
+    search.setAttribute('aria-label', t('combo.searchField', { field: label.toLowerCase() }))
+    list.setAttribute('aria-label', label)
+    trigger.disabled = select.disabled
     const option = select.selectedOptions[0]
     if (!option) return
     const badge = configuredBadge(option)
     trigger.replaceChildren(...[el('span', { className: 'combo-name', textContent: option.text }), badge].filter(Boolean))
     trigger.insertAdjacentHTML('beforeend', CHEVRON)
     trigger.lastElementChild.classList.add('combo-chevron')
-    trigger.setAttribute('aria-label', `${label}: ${option.text}${badge ? ', configurado' : ''}`)
+    trigger.setAttribute('aria-label', `${label}: ${option.text}${badge ? `, ${t('combo.configured')}` : ''}`)
   }
 
   function renderList() {
@@ -654,7 +724,7 @@ function combobox(select) {
         return item
       }),
     )
-    if (!options.length) list.append(el('li', { className: 'combo-empty', textContent: 'Nada encontrado' }))
+    if (!options.length) list.append(el('li', { className: 'combo-empty', textContent: t('combo.noMatch') }))
     keyTarget().setAttribute('aria-activedescendant', options[active] ? optionId(options[active]) : '')
     list.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
   }
@@ -735,7 +805,7 @@ async function loadOllamaModels(group) {
   comboboxOf(picker).element.hidden = true
   input.hidden = false
   if (provider !== 'ollama') return
-  hint.textContent = 'Procurando os modelos do Ollama…'
+  hint.textContent = t('ollama.searching')
   let names
   try {
     names = await api.listModels(baseURL)
@@ -745,14 +815,14 @@ async function loadOllamaModels(group) {
   const current = readConfig(group)
   if (current.provider !== 'ollama' || current.baseURL !== baseURL) return
   if (!names) {
-    hint.textContent = `O Ollama não respondeu em ${baseURL}`
+    hint.textContent = t('ollama.noAnswer', { url: baseURL })
     return
   }
   if (!names.length) {
-    hint.textContent = 'Nenhum modelo instalado no Ollama (rode "ollama pull")'
+    hint.textContent = t('ollama.none')
     return
   }
-  hint.textContent = names.length === 1 ? '1 modelo instalado no Ollama' : `${names.length} modelos instalados no Ollama`
+  hint.textContent = names.length === 1 ? t('ollama.one') : t('ollama.many', { n: names.length })
   picker.replaceChildren(...names.map((name) => new Option(name)))
   comboboxOf(picker).element.hidden = false
   input.hidden = true
@@ -763,38 +833,83 @@ async function loadOllamaModels(group) {
 }
 
 function nameLlmGroup(group, index) {
-  const title = index ? `Fallback ${index}` : 'Principal'
+  const title = index ? t('llm.fallback', { n: index }) : t('llm.primary')
   group.ariaLabel = title
   group.querySelector('.llm-title').textContent = title
   const removeButton = group.querySelector('[data-action=remove]')
-  removeButton.ariaLabel = `Remover ${title.toLowerCase()}`
+  removeButton.ariaLabel = t('llm.removeNamed', { name: title.toLowerCase() })
   removeButton.title = removeButton.ariaLabel
 }
 
-const shortLabel = (section, provider) => PRESETS[section][provider]?.label.split(' (')[0] ?? provider
+const shortLabel = (section, provider) => providerLabel(PRESETS[section], provider).split(' (')[0]
 
 function renderProviderLabels(settings) {
   $('#asr-label').textContent = shortLabel('transcription', settings.transcription.provider)
   $('#llm-label').textContent = shortLabel('llm', settings.llm.provider)
 }
 
+const uiLanguage = await api.uiLanguage()
+let uiLanguagePreference = uiLanguage.preference
+setLocale(uiLanguage.locale)
+document.documentElement.lang = uiLanguage.locale
+translateStatic(document)
+translateStatic($('#llm-template').content)
+
 transcriptionGroup.querySelector('[name=provider]').append(...providerOptions(TRANSCRIPTION_PRESETS))
 upgradeSelects(form)
+upgradeSelects($('#meeting'))
+
+async function changeUiLanguage() {
+  uiLanguagePreference = $('#ui-language').value
+  try {
+    applyUiLanguage(await api.setUiLanguage(uiLanguagePreference))
+    showSaveState(t('save.done'))
+  } catch (error) {
+    showSaveState(t('save.failed', { error: errorText(error) }), true)
+  }
+}
+
+// Redraws everything already on screen; messages that only show for a moment keep the language they appeared in.
+function applyUiLanguage(locale) {
+  setLocale(locale)
+  document.documentElement.lang = locale
+  translateStatic(document)
+  translateStatic($('#llm-template').content)
+  renderProviderOptions()
+  renderLanguageOptions()
+  renderAudioLanguageAvailability()
+  llmGroups().forEach((group, index) => {
+    nameLlmGroup(group, index)
+    loadOllamaModels(group)
+  })
+  for (const button of form.querySelectorAll('[data-action=test].loading')) button.textContent = t('action.cancel')
+  document.querySelectorAll('select').forEach(syncCombobox)
+  renderShortcut(...shortcutView)
+  renderUpdateResult()
+  renderMcp(mcpStatus)
+  renderProviderLabels({ transcription: readConfig(transcriptionGroup), llm: readConfig(llmGroups()[0]) })
+  renderRecordState()
+  renderList()
+  if (selectedId) showMeeting(selectedId)
+  refreshAudioDevices()
+}
 
 form.addEventListener('submit', (event) => event.preventDefault())
 async function saveForm() {
   const [llm, ...llmFallbacks] = llmGroups().map(readConfig)
   for (const config of [llm, ...llmFallbacks]) llmProfiles[config.provider] = config
-  const settings = { transcription: readConfig(transcriptionGroup), llm, llmFallbacks, llmProfiles }
+  const settings = { transcription: readConfig(transcriptionGroup), llm, llmFallbacks, llmProfiles, summaryLanguage: $('#summary-language').value }
   try {
     await api.saveSettings(settings)
   } catch (error) {
-    showSaveState(`Não foi possível salvar: ${error.message}`, true)
+    showSaveState(t('save.failed', { error: error.message }), true)
     return
   }
+  settingsSummaryLanguage = settings.summaryLanguage
+  renderMeetingSummaryLanguage()
   renderProviderLabels(settings)
   llmGroups().forEach(renderConfiguredProviders)
-  showSaveState('Alteração salva')
+  showSaveState(t('save.done'))
 }
 
 function showSaveState(text, failed = false) {
@@ -809,9 +924,9 @@ function showSaveState(text, failed = false) {
 async function confirmSaved(write) {
   try {
     await write
-    showSaveState('Alteração salva')
+    showSaveState(t('save.done'))
   } catch (error) {
-    showSaveState(`Não foi possível salvar: ${errorText(error)}`, true)
+    showSaveState(t('save.failed', { error: errorText(error) }), true)
   }
 }
 
@@ -822,8 +937,7 @@ function saveSoon() {
 
 function showTestResult(group, text, state = '') {
   const result = group.querySelector('.test-result')
-  result.dataset.hint ??= result.textContent
-  result.textContent = text ?? result.dataset.hint
+  result.textContent = text ?? t(result.dataset.i18n)
   result.className = `test-result ${state}`
 }
 
@@ -834,19 +948,19 @@ async function testGroup(group, button) {
     if (group.testRun !== run) return
     group.testRun++
     button.classList.remove('loading')
-    button.textContent = 'Testar'
+    button.textContent = t('action.test')
     showTestResult(group, text, state)
   }
-  if (button.classList.contains('loading')) return finish('Teste cancelado')
+  if (button.classList.contains('loading')) return finish(t('test.cancelled'))
   button.classList.add('loading')
-  button.textContent = 'Cancelar'
-  showTestResult(group, 'Testando…')
+  button.textContent = t('action.cancel')
+  showTestResult(group, t('test.running'))
   try {
-    const samples = group.dataset.section === 'transcription' ? await recordMicSample((left) => showTestResult(group, `Fale algo agora… ${left} s`), () => group.testRun !== run) : undefined
+    const samples = group.dataset.section === 'transcription' ? await recordMicSample((left) => showTestResult(group, t('test.speak', { seconds: left })), () => group.testRun !== run) : undefined
     if (group.testRun !== run) return
-    showTestResult(group, 'Testando…')
+    showTestResult(group, t('test.running'))
     const reply = await api.testSettings(group.dataset.section, readConfig(group), samples)
-    finish(`✓ Funcionou: “${reply}”`, 'ok')
+    finish(t('test.ok', { reply }), 'ok')
   } catch (error) {
     finish(`✗ ${errorText(error)}`, 'error')
   }
@@ -857,9 +971,11 @@ function toggleSecret(_group, button) {
   const reveal = input.type === 'password'
   input.type = reveal ? 'text' : 'password'
   button.setAttribute('aria-pressed', reveal)
-  const label = reveal ? 'Esconder chave' : 'Mostrar chave'
-  button.ariaLabel = label
-  button.title = label
+  const key = reveal ? 'key.hide' : 'key.show'
+  button.setAttribute('data-i18n-aria-label', key)
+  button.setAttribute('data-i18n-title', key)
+  button.ariaLabel = t(key)
+  button.title = t(key)
 }
 
 // The LLM cards are cloned from a template, so their buttons are handled by one listener on the form.
@@ -887,7 +1003,7 @@ form.addEventListener('input', (event) => {
   const group = event.target.closest('[data-section]')
   if (!group) return
   if (event.target.name === 'provider' && group.dataset.section === 'llm') switchLlmProvider(group, event.target.value)
-  else if (event.target.name === 'provider') writeConfig(group, fromPreset(TRANSCRIPTION_PRESETS, event.target.value))
+  else if (event.target.name === 'provider') writeTranscriptionConfig({ ...fromPreset(TRANSCRIPTION_PRESETS, event.target.value), language: readConfig(group).language })
   showTestResult(group)
   saveSoon()
 })
@@ -909,13 +1025,28 @@ $('#record').onclick = toggleRecording
 $('#update-install').onclick = () => api.installUpdate()
 
 let availableUpdate
+// Kept so that changing the app language redraws the last update message in the new language.
+let renderUpdateResult = () => showUpdateResult(t('update.hint'))
 
-function showUpdateAvailable(update, note = '') {
+function showUpdateResult(text, tone = '') {
+  $('#update-result').textContent = text
+  $('#update-result').className = tone
+}
+
+function setUpdateResult(render) {
+  renderUpdateResult = render
+  render()
+}
+
+// note, when given, returns the text that replaces the "available" message.
+function showUpdateAvailable(update, note) {
   availableUpdate = update
-  const size = update.bytes ? downloadSize(update.bytes) : ''
-  $('#update-result').textContent = note || `↓ A versão ${update.version} está disponível${size ? ` (${size})` : ''}. Baixe quando quiser.`
-  $('#update-result').className = note ? '' : 'ok'
-  $('#update-download').textContent = size ? `Baixar ${size}` : 'Baixar'
+  setUpdateResult(() => {
+    const size = update.bytes ? downloadSize(update.bytes) : ''
+    if (note) showUpdateResult(note())
+    else showUpdateResult(t('update.available', { version: update.version, size: size ? ` (${size})` : '' }), 'ok')
+    $('#update-download').textContent = size ? t('update.downloadSize', { size }) : t('update.download')
+  })
   $('#update-download').hidden = false
   $('#check-update').hidden = true
   $('#update-progress-row').hidden = true
@@ -938,14 +1069,14 @@ $('#update-download').onclick = async () => {
   renderUpdateProgress({ transferred: 0, total: availableUpdate.bytes, bytesPerSecond: 0 })
   try {
     const { cancelled } = await api.downloadUpdate()
-    if (cancelled) showUpdateAvailable(availableUpdate, 'Download cancelado. Nada foi instalado; baixe de novo quando quiser.')
+    if (cancelled) showUpdateAvailable(availableUpdate, () => t('update.cancelled'))
   } catch (error) {
-    showUpdateAvailable(availableUpdate, `✗ O download falhou: ${errorText(error)}`)
+    const message = errorText(error)
+    showUpdateAvailable(availableUpdate, () => t('update.failed', { error: message }))
   }
 }
 api.onUpdateReady((version) => {
-  $('#update-result').textContent = `↓ A versão ${version} foi baixada e entra quando você fechar o app.`
-  $('#update-result').className = 'ok'
+  setUpdateResult(() => showUpdateResult(t('update.ready', { version }), 'ok'))
   $('#check-update').hidden = true
   $('#update-download').hidden = true
   $('#update-progress-row').hidden = true
@@ -983,12 +1114,12 @@ $('#open-folder').onclick = () => api.openMeeting(selectedId)
 $('#lock').onclick = () => toggleLock(selectedId)
 $('#copy').onclick = async () => {
   await navigator.clipboard.writeText(tab === 'summary' ? summaryText : transcriptText)
-  $('#meeting-status').textContent = tab === 'summary' ? 'Resumo copiado' : 'Transcrição copiada'
+  $('#meeting-status').textContent = t(tab === 'summary' ? 'copied.summary' : 'copied.transcript')
   setTimeout(() => ($('#meeting-status').textContent = ''), 1500)
 }
 $('#delete').onclick = () =>
   withLoading($('#delete'), async () => {
-    if (!confirm(`Excluir "${titleOf(selectedMeeting())}"? A pasta vai para a lixeira.`)) return
+    if (!confirm(t('meeting.confirmDelete', { title: titleOf(selectedMeeting()) }))) return
     await api.deleteMeeting(selectedId)
     runs.delete(selectedId)
     selectedId = undefined
@@ -998,26 +1129,23 @@ $('#delete').onclick = () =>
   })
 $('#check-update').onclick = () =>
   withLoading($('#check-update'), async () => {
-    const result = $('#update-result')
-    result.className = 'busy'
-    result.textContent = 'Procurando…'
+    setUpdateResult(() => showUpdateResult(t('update.searching'), 'busy'))
     try {
       const { latest, available, bytes } = await api.checkForUpdate()
       if (available) return showUpdateAvailable({ version: latest, bytes })
-      result.textContent = `✓ Você já está na versão mais nova (${latest}).`
-      result.className = 'ok'
+      setUpdateResult(() => showUpdateResult(t('update.latest', { version: latest }), 'ok'))
     } catch (error) {
-      result.textContent = `✗ ${errorText(error)}`
-      result.className = 'error'
+      const message = errorText(error)
+      setUpdateResult(() => showUpdateResult(`✗ ${message}`, 'error'))
     }
   })
 $('#theme').onchange = () => confirmSaved(api.setTheme($('#theme').value))
 $('#mic-device').onchange = () => {
   try {
     localStorage.setItem(MIC_STORAGE_KEY, $('#mic-device').value)
-    showSaveState('Alteração salva')
+    showSaveState(t('save.done'))
   } catch (error) {
-    showSaveState('Não foi possível salvar o microfone', true)
+    showSaveState(t('mic.saveFailed'), true)
     console.error('Could not remember the microphone:', error)
   }
 }
@@ -1032,13 +1160,16 @@ $('#overlay-opacity').oninput = (event) => {
 }
 
 function mcpStatusLine({ running, error, port }) {
-  if (error === 'port-taken') return [`✗ A porta ${port} já está em uso. Escolha outra.`, 'error']
+  if (error === 'port-taken') return [t('mcp.portTaken', { port }), 'error']
   if (error) return [`✗ ${error}`, 'error']
-  if (running) return [`✓ Ligado na porta ${port}. Só este computador acessa.`, 'ok']
-  return ['Desligado. Nenhum app de IA vê suas reuniões.', '']
+  if (running) return [t('mcp.on', { port }), 'ok']
+  return [t('mcp.off'), '']
 }
 
+let mcpStatus
+
 function renderMcp(status) {
+  mcpStatus = status
   $('#mcp-enabled').checked = status.enabled
   $('#mcp-port').value = status.port
   $('#mcp-url').textContent = status.url
@@ -1055,7 +1186,7 @@ async function saveMcp() {
   try {
     const status = await api.setMcp($('#mcp-enabled').checked, Number($('#mcp-port').value))
     renderMcp(status)
-    if (!status.error) showSaveState('Alteração salva')
+    if (!status.error) showSaveState(t('save.done'))
   } catch (error) {
     $('#mcp-result').textContent = `✗ ${errorText(error)}`
     $('#mcp-result').className = 'error'
@@ -1068,8 +1199,8 @@ $('#mcp-port').onchange = saveMcp
 document.querySelectorAll('[data-copy]').forEach((button) => {
   button.onclick = async () => {
     await navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)
-    button.textContent = 'Copiado'
-    setTimeout(() => (button.textContent = 'Copiar'), 1500)
+    button.textContent = t('action.copied')
+    setTimeout(() => (button.textContent = t('action.copy')), 1500)
   }
 })
 
@@ -1101,13 +1232,13 @@ function chosenMic() {
 
 let knownDevices
 const isDeviceAlias = (device) => device.deviceId === 'default' || device.deviceId === 'communications'
-const deviceName = (device) => device?.label.replace(/^(Padrão|Default|Comunicações|Communications) - /, '') || 'outro aparelho'
+const deviceName = (device) => device?.label.replace(/^(Padrão|Default|Comunicações|Communications) - /, '') || t('device.other')
 const defaultDevice = (devices, kind) => devices.find((device) => device.kind === kind && device.deviceId === 'default')
 
 async function refreshAudioDevices() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind !== 'videoinput')
   renderMicOptions(devices)
-  $('#output-hint').textContent = `Gravado da saída padrão do Windows, agora: ${deviceName(defaultDevice(devices, 'audiooutput'))}`
+  $('#output-hint').textContent = t('output.hint', { device: deviceName(defaultDevice(devices, 'audiooutput')) })
   if (knownDevices) warnAboutNewAudioDevice(devices)
   knownDevices = devices
 }
@@ -1117,9 +1248,9 @@ function renderMicOptions(devices) {
   const select = $('#mic-device')
   const chosen = chosenMic()
   const missing = Boolean(chosen) && !mics.some((device) => device.deviceId === chosen)
-  select.replaceChildren(new Option('Padrão do sistema', ''), ...mics.map((device, index) => new Option(device.label || `Microfone ${index + 1}`, device.deviceId)))
+  select.replaceChildren(new Option(t('mic.default'), ''), ...mics.map((device, index) => new Option(device.label || t('mic.numbered', { n: index + 1 }), device.deviceId)))
   select.value = missing ? '' : chosen
-  $('#mic-hint').textContent = missing ? 'O microfone escolhido não está conectado. Usando o padrão do sistema.' : 'Escolha o mesmo microfone que você usa na reunião'
+  $('#mic-hint').textContent = t(missing ? 'mic.missing' : 'mic.hint')
   syncCombobox(select)
 }
 
@@ -1133,25 +1264,35 @@ function warnAboutNewAudioDevice(devices) {
   const recordedMic = devices.find((device) => device.kind === 'audioinput' && device.deviceId === chosenMic()) ?? defaultDevice(devices, 'audioinput')
   const recordedOutput = defaultDevice(devices, 'audiooutput')
   const problems = []
-  if (captureSystemAudio && output && recordedOutput?.groupId !== output.groupId) problems.push(`O som da reunião continua sendo gravado de ${deviceName(recordedOutput)}: deixe o fone como saída padrão do Windows.`)
-  if (mic && recordedMic?.groupId !== mic.groupId) problems.push(`Sua voz continua sendo gravada por ${deviceName(recordedMic)}: escolha o microfone do fone nas configurações.`)
-  const body = problems.length ? problems.join(' ') : 'O app já grava por ele.'
-  const notification = new Notification(`${deviceName(output ?? mic)} conectado`, { body })
+  if (captureSystemAudio && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
+  if (mic && recordedMic?.groupId !== mic.groupId) problems.push(t('device.micElsewhere', { device: deviceName(recordedMic) }))
+  const body = problems.length ? problems.join(' ') : t('device.alreadyUsed')
+  const notification = new Notification(t('device.connected', { device: deviceName(output ?? mic) }), { body })
   notification.onclick = () => api.overlay.openSettings()
 }
 api.onShowSettings(() => showView('settings'))
 
+$('#ui-language').onchange = changeUiLanguage
+$('#summary-language').onchange = saveSoon
+$('#meeting-summary-language').onchange = changeMeetingSummaryLanguage
+
 const settings = await api.getSettings()
 llmProfiles = settings.llmProfiles
-writeConfig(transcriptionGroup, settings.transcription)
+settingsSummaryLanguage = settings.summaryLanguage
+renderLanguageOptions()
+writeTranscriptionConfig(settings.transcription)
 renderLlmGroups([settings.llm, ...settings.llmFallbacks])
 renderProviderLabels(settings)
+renderRecordState()
 
-function renderShortcut(label, hint = 'Funciona com qualquer janela em foco') {
+let shortcutView = []
+
+function renderShortcut(label, hintKey = 'shortcut.hint') {
+  shortcutView = [label, hintKey]
   $('#shortcut').hidden = !label
   $('#shortcut').textContent = label ?? ''
-  $('#shortcut-setting').textContent = label ?? 'indisponível (outro app já usa)'
-  $('#shortcut-hint').textContent = hint
+  $('#shortcut-setting').textContent = label ?? t('shortcut.unavailable')
+  $('#shortcut-hint').textContent = t(hintKey)
 }
 
 function nextShortcut() {
@@ -1171,16 +1312,17 @@ function nextShortcut() {
 async function changeShortcut() {
   const button = $('#change-shortcut')
   await api.pauseShortcut()
-  button.textContent = 'Pressione o atalho…'
+  button.textContent = t('shortcut.press')
   const accelerator = await nextShortcut()
-  button.textContent = 'Alterar'
+  button.textContent = t('shortcut.change')
   const { label, taken } = await api.setShortcut(accelerator)
-  renderShortcut(label, taken ? 'Essa combinação já é usada por outro app. Tente outra.' : undefined)
-  if (accelerator && label && !taken) showSaveState('Alteração salva')
+  renderShortcut(label, taken ? 'shortcut.taken' : undefined)
+  if (accelerator && label && !taken) showSaveState(t('save.done'))
 }
 
 $('#change-shortcut').onclick = changeShortcut
 renderShortcut(await api.shortcut())
+renderUpdateResult()
 $('#app-version').textContent = await api.version()
 $('#theme').value = await api.theme()
 $('#overlay-opacity').value = await api.overlayOpacity()

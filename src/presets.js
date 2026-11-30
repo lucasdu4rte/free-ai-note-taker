@@ -1,3 +1,5 @@
+import { hasMessage, isContentLanguage, t } from './i18n.js'
+
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
 const GROQ_URL = 'https://api.groq.com/openai/v1'
 const OPENAI_URL = 'https://api.openai.com/v1'
@@ -22,6 +24,8 @@ export const LLM_PRESETS = {
   'anthropic-compatible': { label: 'Anthropic Compatível', baseURL: '', model: '' },
 }
 
+export const providerLabel = (presets, provider) => (hasMessage(`provider.${provider}`) ? t(`provider.${provider}`) : presets[provider]?.label ?? provider)
+
 export function fromPreset(presets, provider) {
   const { label, ...config } = presets[provider]
   return { provider, apiKey: '', ...config }
@@ -37,6 +41,7 @@ export const DEFAULT_SETTINGS = {
   llm: llmFromPreset('gemini'),
   llmFallbacks: [],
   llmProfiles: {},
+  summaryLanguage: '',
 }
 
 // Settings saved before reserves existed have neither reserves nor a time limit.
@@ -47,5 +52,6 @@ export function withSettingsDefaults(saved) {
   const llmProfiles = Object.fromEntries(Object.entries(saved.llmProfiles ?? {}).map(([provider, config]) => [provider, withTimeout(config)]))
   // Copies, not the same objects: saving encrypts each config's key once, and a shared object would be encrypted twice.
   for (const config of [llm, ...llmFallbacks]) llmProfiles[config.provider] = { ...config }
-  return { ...saved, llm, llmFallbacks, llmProfiles }
+  const summaryLanguage = isContentLanguage(saved.summaryLanguage) ? saved.summaryLanguage : ''
+  return { ...saved, llm, llmFallbacks, llmProfiles, summaryLanguage }
 }

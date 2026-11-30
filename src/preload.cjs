@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('api', {
   pauseShortcut: () => ipcRenderer.invoke('app:shortcut-pause'),
   setShortcut: (accelerator) => ipcRenderer.invoke('app:shortcut-set', accelerator),
   version: () => ipcRenderer.invoke('app:version'),
+  uiLanguage: () => ipcRenderer.invoke('app:language'),
+  setUiLanguage: (preference) => ipcRenderer.invoke('app:language-set', preference),
   theme: () => ipcRenderer.invoke('app:theme'),
   setTheme: (theme) => ipcRenderer.invoke('app:theme-set', theme),
   overlayOpacity: () => ipcRenderer.invoke('overlay:opacity'),
@@ -28,6 +30,7 @@ contextBridge.exposeInMainWorld('api', {
   renameMeeting: (id, title) => ipcRenderer.invoke('meeting:rename', id, title),
   meetingMenu: (id, canDelete, locked) => ipcRenderer.send('meeting:menu', id, canDelete, locked),
   lockMeeting: (id, locked) => ipcRenderer.invoke('meeting:lock', id, locked),
+  setMeetingSummaryLanguage: (id, choice) => ipcRenderer.invoke('meeting:summary-language', id, choice),
   onMeetingMenuAction: on('meeting:menu-action'),
   openMeeting: (id) => ipcRenderer.invoke('meeting:open', id),
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -49,6 +52,8 @@ contextBridge.exposeInMainWorld('api', {
 
   overlay: {
     getState: () => ipcRenderer.invoke('overlay:get-state'),
+    uiLanguage: () => ipcRenderer.invoke('app:language'),
+    onLanguage: on('app:language-changed'),
     onState: on('overlay:state'),
     onLevel: on('overlay:level'),
     getOpacity: () => ipcRenderer.invoke('overlay:opacity'),

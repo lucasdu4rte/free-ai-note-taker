@@ -39,3 +39,9 @@ test('each provider keeps its last config, and the providers in use win over old
   assert.equal(settings.llmProfiles.anthropic.apiKey, 'a')
   assert.equal(settings.llmProfiles.anthropic.timeoutSeconds, '30')
 })
+
+test('the summary language is kept only when it is one the app offers', () => {
+  assert.equal(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' } }).summaryLanguage, '')
+  assert.equal(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' }, summaryLanguage: 'en' }).summaryLanguage, 'en')
+  assert.equal(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' }, summaryLanguage: 'xx' }).summaryLanguage, '')
+})

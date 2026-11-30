@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import electronUpdater from 'electron-updater'
-import { DEFAULT_SETTINGS, LLM_PRESETS, withSettingsDefaults } from './presets.js'
-import { FILES, completedSteps, processMeeting, readIfExists, testTranscription } from './pipeline.js'
+import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } from './presets.js'
+import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
+import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
 import { testLlm } from './llm.js'
 import { parseSummary, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
 import { HEADER_BYTES, SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from './wav.js'
@@ -31,13 +32,14 @@ const modelsDir = () => path.join(app.getPath('userData'), 'models')
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 const shortcutFile = () => path.join(app.getPath('userData'), 'shortcut.txt')
 const themeFile = () => path.join(app.getPath('userData'), 'theme.txt')
+const uiLanguageFile = () => path.join(app.getPath('userData'), 'language.txt')
 const overlayOpacityFile = () => path.join(app.getPath('userData'), 'overlay-opacity.txt')
 const mcpFile = () => path.join(app.getPath('userData'), 'mcp.json')
 const updateLogFile = () => path.join(app.getPath('userData'), 'update.log')
 const preload = path.join(import.meta.dirname, 'preload.cjs')
 
 function meetingDir(id) {
-  if (!MEETING_ID.test(id)) throw new Error(`Reunião inválida: ${id}`)
+  if (!MEETING_ID.test(id)) throw new Error(t('error.invalidMeeting', { id }))
   return path.join(notesDir(), id)
 }
 
@@ -158,7 +160,7 @@ ipcMain.handle('recording:start', async () => {
     systemAudio,
     micMuted: false,
     collapsed: overlayCollapsed,
-    llm: LLM_PRESETS[llm.provider]?.label.split(' (')[0] ?? llm.model,
+    llm: LLM_PRESETS[llm.provider] ? providerLabel(LLM_PRESETS, llm.provider).split(' (')[0] : llm.model,
   })
   return id
 })
@@ -201,8 +203,8 @@ function transcribeInWorker(audioPath, config, modelsDir, onStatus, signal) {
       if (error) reject(new Error(error))
       else resolve(transcript)
     })
-    child.on('exit', (code) => reject(new Error(`A transcrição parou de repente (código ${code}).`)))
-    child.postMessage({ audioPath, config, modelsDir })
+    child.on('exit', (code) => reject(new Error(t('error.transcriptionCrashed', { code }))))
+    child.postMessage({ audioPath, config, modelsDir, locale: getLocale() })
   })
 }
 
@@ -210,7 +212,7 @@ const processing = new Map()
 
 ipcMain.handle('meeting:process', async (event, id, from) => {
   // Processing the WAV still being written would cache a partial raw transcript for the real run after Parar.
-  if (id === recording?.id) throw new Error('Pare a gravação antes de processar esta reunião.')
+  if (id === recording?.id) throw new Error(t('error.stopBeforeProcessing'))
   const report = (step, detail) => event.sender.send('meeting:progress', id, step, detail)
   const controller = new AbortController()
   processing.set(id, controller)
@@ -242,9 +244,9 @@ ipcMain.handle('meetings:list', listMeetings)
 ipcMain.on('meeting:menu', (event, id, canDelete, locked) => {
   const choose = (action) => () => event.sender.send('meeting:menu-action', id, action)
   Menu.buildFromTemplate([
-    { label: 'Renomear', click: choose('rename') },
-    { label: locked ? 'Desproteger' : 'Proteger contra exclusão', click: choose('toggle-lock') },
-    { label: 'Excluir', enabled: canDelete && !locked, click: choose('delete') },
+    { label: t('menu.rename'), click: choose('rename') },
+    { label: t(locked ? 'menu.unprotect' : 'menu.protect'), click: choose('toggle-lock') },
+    { label: t('menu.delete'), enabled: canDelete && !locked, click: choose('delete') },
   ]).popup({ window: BrowserWindow.fromWebContents(event.sender) })
 })
 
@@ -254,7 +256,15 @@ ipcMain.handle('meeting:read', (_event, id) => {
     ...readMeetingText(id),
     audioUrl: fs.existsSync(audio) ? pathToFileURL(audio).href : undefined,
     done: completedSteps(meetingDir(id)),
+    summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
   }
+})
+
+ipcMain.handle('meeting:summary-language', (_event, id, choice) => {
+  if (!isMeetingSummaryLanguage(choice)) throw new Error(t('error.invalidLanguage', { language: choice }))
+  const file = path.join(meetingDir(id), FILES.summaryLanguage)
+  if (!choice) return fs.rmSync(file, { force: true })
+  fs.writeFileSync(file, choice)
 })
 
 ipcMain.handle('meeting:toggle-task', (_event, id, index, done) => {
@@ -271,13 +281,13 @@ ipcMain.handle('meeting:rename', (_event, id, title) => {
 })
 
 ipcMain.handle('meeting:delete', (_event, id) => {
-  if (id === recording?.id) throw new Error('Pare a gravação antes de excluir esta reunião.')
-  if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error('Esta reunião está protegida. Desproteja antes de excluir.')
+  if (id === recording?.id) throw new Error(t('error.stopBeforeDeleting'))
+  if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error(t('error.meetingLocked'))
   return shell.trashItem(meetingDir(id))
 })
 
 ipcMain.handle('meeting:lock', (_event, id, locked) => {
-  if (typeof locked !== 'boolean') throw new Error('Valor inválido para proteger a reunião.')
+  if (typeof locked !== 'boolean') throw new Error(t('error.invalidLock'))
   const file = path.join(meetingDir(id), FILES.lock)
   if (locked) fs.writeFileSync(file, 'Protegida contra exclusão no app.\n')
   else fs.rmSync(file, { force: true })
@@ -369,7 +379,7 @@ function watchUpdates() {
 }
 
 ipcMain.handle('update:check', async () => {
-  if (!app.isPackaged) throw new Error('A busca de atualização só funciona no app instalado.')
+  if (!app.isPackaged) throw new Error(t('error.updateOnlyInstalled'))
   const result = await electronUpdater.autoUpdater.checkForUpdates()
   const latest = result?.updateInfo.version ?? app.getVersion()
   return { latest, available: latest !== app.getVersion(), bytes: result ? updateSummary(result.updateInfo).bytes : 0 }
@@ -413,6 +423,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   nativeTheme.themeSource = readIfExists(themeFile())?.trim() || 'system'
+  applyUiLanguage(savedUiLanguage())
   // Teams/Meet/Zoom audio comes out of the speakers: Windows lets us record it as a WASAPI loopback, no driver needed.
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     // A zero thumbnail skips grabbing a full-screen image, which stalled the app on Windows when Gravar was clicked.
@@ -465,15 +476,27 @@ ipcMain.handle('app:shortcut-set', (_event, accelerator) => {
   return { label: currentShortcut(), taken: Boolean(accelerator) }
 })
 
+const savedUiLanguage = () => readIfExists(uiLanguageFile())?.trim() || 'system'
+const applyUiLanguage = (preference) => setLocale(resolveUiLocale(preference, app.getPreferredSystemLanguages()))
+
+ipcMain.handle('app:language', () => ({ preference: savedUiLanguage(), locale: getLocale() }))
+ipcMain.handle('app:language-set', (_event, preference) => {
+  if (!UI_LANGUAGE_PREFERENCES.includes(preference)) throw new Error(t('error.invalidLanguage', { language: preference }))
+  fs.writeFileSync(uiLanguageFile(), preference)
+  applyUiLanguage(preference)
+  overlay.webContents.send('app:language-changed', getLocale())
+  return getLocale()
+})
+
 ipcMain.handle('app:theme', () => nativeTheme.themeSource)
 ipcMain.handle('overlay:opacity', () => Number(readIfExists(overlayOpacityFile())) || OVERLAY_OPACITY.default)
 ipcMain.handle('overlay:opacity-set', (_event, percent) => {
-  if (!Number.isInteger(percent) || percent < OVERLAY_OPACITY.min || percent > OVERLAY_OPACITY.max) throw new Error(`Opacidade inválida: ${percent}`)
+  if (!Number.isInteger(percent) || percent < OVERLAY_OPACITY.min || percent > OVERLAY_OPACITY.max) throw new Error(t('error.invalidOpacity', { value: percent }))
   fs.writeFileSync(overlayOpacityFile(), String(percent))
   overlay.webContents.send('overlay:opacity', percent)
 })
 ipcMain.handle('app:theme-set', (_event, theme) => {
-  if (!THEMES.includes(theme)) throw new Error(`Tema inválido: ${theme}`)
+  if (!THEMES.includes(theme)) throw new Error(t('error.invalidTheme', { theme }))
   nativeTheme.themeSource = theme
   fs.writeFileSync(themeFile(), theme)
 })
@@ -527,7 +550,7 @@ ipcMain.handle('mcp:status', async () => {
   return mcpStatus()
 })
 ipcMain.handle('mcp:set', async (_event, enabled, port) => {
-  if (typeof enabled !== 'boolean' || !isValidPort(port)) throw new Error('Use uma porta entre 1024 e 65535.')
+  if (typeof enabled !== 'boolean' || !isValidPort(port)) throw new Error(t('error.invalidPort'))
   fs.writeFileSync(mcpFile(), JSON.stringify({ enabled, port }))
   await applyMcpConfig({ enabled, port })
   return mcpStatus()
