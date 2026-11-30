@@ -54,18 +54,26 @@ export async function changedFiles(meetingDir, entry, { includeAudio }) {
   const onDisk = fs.readdirSync(meetingDir, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => item.name)
   const wanted = onDisk.filter((name) => includeAudio || name !== FILES.audio).sort(textFilesFirst)
   const upload = []
+  const md5s = {}
   for (const name of wanted) {
-    if (await hasChanged(path.join(meetingDir, name), known[name])) upload.push(name)
+    const { changed, md5 } = await compareWithRecord(path.join(meetingDir, name), known[name])
+    if (!changed) continue
+    upload.push(name)
+    md5s[name] = md5
   }
   const remove = Object.keys(known).filter((name) => !onDisk.includes(name) && (includeAudio || name !== FILES.audio))
-  return { upload, remove }
+  return { upload, remove, md5s }
 }
 
-async function hasChanged(filePath, recorded) {
-  if (!recorded?.md5) return true
+// A file whose content still matches gets its new size and time recorded, so later rounds skip it without hashing.
+async function compareWithRecord(filePath, recorded) {
+  if (!recorded?.md5) return { changed: true }
   const { size, mtimeMs } = fs.statSync(filePath)
-  if (size === recorded.size && mtimeMs === recorded.mtimeMs) return false
-  return (await md5Of(filePath)) !== recorded.md5
+  if (size === recorded.size && mtimeMs === recorded.mtimeMs) return { changed: false }
+  const md5 = await md5Of(filePath)
+  if (md5 !== recorded.md5) return { changed: true, md5 }
+  Object.assign(recorded, { size, mtimeMs })
+  return { changed: false }
 }
 
 function truncateToBytes(text, maxBytes) {
@@ -131,18 +139,18 @@ async function removeRemoteFile(drive, entry, name) {
   delete entry.files[name]
 }
 
-async function uploadFile({ drive, dir, entry, name, report, onManifestChange, signal }) {
+async function uploadFile({ drive, dir, entry, name, md5, report, onManifestChange, signal }) {
   throwIfAborted(signal)
   const filePath = path.join(dir, name)
   const { size, mtimeMs } = fs.statSync(filePath)
-  const md5 = await md5Of(filePath)
   report(name, 0)
   const send = (fileId) => drive.upload({ filePath, name, parentId: entry.folderId, fileId, onProgress: (fraction) => report(name, fraction), signal })
   const uploaded = await send(entry.files[name]?.fileId).catch((error) => {
     if (error.status !== 404 || !entry.files[name]) throw error
     return send(undefined)
   })
-  entry.files[name] = { fileId: uploaded.id, size, mtimeMs, md5 }
+  // Drive's checksum is of the bytes it received, which differ from the hashed ones if the file changed in between.
+  entry.files[name] = { fileId: uploaded.id, size, mtimeMs, md5: uploaded.md5Checksum ?? md5 ?? (await md5Of(filePath)) }
   onManifestChange?.()
 }
 
@@ -150,13 +158,13 @@ async function backupMeeting({ drive, notesDir, manifest, id, includeAudio, repo
   const dir = path.join(notesDir, id)
   const entry = (manifest.meetings[id] ??= { folderId: null, complete: false, files: {} })
   const createdNow = await ensureMeetingFolder(drive, manifest, id, entry)
+  const { upload, remove, md5s } = await changedFiles(dir, entry, { includeAudio })
   onManifestChange?.()
-  const { upload, remove } = await changedFiles(dir, entry, { includeAudio })
   if (!createdNow && !upload.length && !remove.length && entry.complete) return null
 
   if (!createdNow) await drive.updateAppProperties(entry.folderId, { complete: 'false' })
   entry.complete = false
-  for (const name of upload) await uploadFile({ drive, dir, entry, name, report, onManifestChange, signal })
+  for (const name of upload) await uploadFile({ drive, dir, entry, name, md5: md5s[name], report, onManifestChange, signal })
   for (const name of remove) {
     throwIfAborted(signal)
     await removeRemoteFile(drive, entry, name)

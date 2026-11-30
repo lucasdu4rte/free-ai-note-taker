@@ -101,6 +101,35 @@ test('a file removed locally is removed on Drive', async () => {
   assert.equal(folder.appProperties.complete, 'true')
 })
 
+test('a file touched without changing is recorded so the next rounds do not hash it again', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  const file = path.join(tempDir(), 'drive-backup.json')
+  await round(drive, notesDir, manifest)
+  const audio = path.join(meetingDir, 'audio.wav')
+  const touchedAt = new Date(Date.now() + 60_000)
+  fs.utimesSync(audio, touchedAt, touchedAt)
+  drive.uploads.length = 0
+
+  await round(drive, notesDir, manifest, { onManifestChange: () => saveManifest(file, manifest) })
+
+  assert.deepEqual(drive.uploads, [])
+  assert.equal(loadManifest(file).meetings[MEETING].files['audio.wav'].mtimeMs, fs.statSync(audio).mtimeMs)
+})
+
+test('entries rebuilt from Drive get the local size and time once their checksum matches', async () => {
+  const { notesDir, meetingDir, drive } = setup()
+  await round(drive, notesDir, emptyManifest())
+  const manifest = emptyManifest()
+
+  await round(drive, notesDir, manifest)
+
+  for (const name of ['audio.wav', 'resumo.md', 'transcricao.md']) {
+    const { size, mtimeMs } = fs.statSync(path.join(meetingDir, name))
+    assert.equal(manifest.meetings[MEETING].files[name].size, size, name)
+    assert.equal(manifest.meetings[MEETING].files[name].mtimeMs, mtimeMs, name)
+  }
+})
+
 test('with audio off, audio.wav is neither sent nor removed', async () => {
   const { notesDir, drive, manifest } = setup()
   await round(drive, notesDir, manifest, { includeAudio: false })
@@ -128,8 +157,8 @@ test('changedFiles skips files whose md5 is unchanged and never lists audio when
     },
   }
 
-  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: false }), { upload: [], remove: ['gone.txt'] })
-  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: true }), { upload: ['audio.wav'], remove: ['gone.txt'] })
+  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: false }), { upload: [], remove: ['gone.txt'], md5s: {} })
+  assert.deepEqual(await changedFiles(meetingDir, entry, { includeAudio: true }), { upload: ['audio.wav'], remove: ['gone.txt'], md5s: { 'audio.wav': md5('audio.wav') } })
 })
 
 test('the root folder is found by appProperties, not by name', async () => {
