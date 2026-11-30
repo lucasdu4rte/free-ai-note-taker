@@ -154,6 +154,7 @@
       .setting:not([hidden]) ~ .setting:not([hidden]) { border-top: 1px solid var(--border); }
       .setting > span { flex-grow: 1; display: flex; flex-direction: column; }
       .setting small { font-size: 12px; color: var(--muted); }
+      .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .setting select, .setting input { width: 300px; min-height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
       .hint { margin: 0 4px; font-size: 12px; color: var(--muted); }
       .setting > .version { flex-grow: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -335,12 +336,13 @@
           <section>
             <h2 data-i18n="settings.backup">Backup e importação</h2>
             <div class="group">
-              <div class="setting"><span data-i18n="backup.drive">Google Drive<small id="backup-account" role="status"></small></span><button type="button" id="backup-connect" class="test-btn"></button></div>
-              <label class="setting"><span data-i18n="backup.audio">Incluir o áudio<small id="backup-audio-hint"></small></span><input type="checkbox" id="backup-audio" class="switch" role="switch" /></label>
-              <div class="setting"><span data-i18n="backup.run">Fazer backup agora<small id="backup-result" role="status"></small></span><button type="button" id="backup-run" class="test-btn play-btn" aria-label="Fazer backup agora" title="Fazer backup agora" data-i18n-aria-label="backup.run" data-i18n-title="backup.run"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="backup-cancel" class="test-btn" hidden></button></div>
-              <div id="restore-row" class="setting"><span data-i18n="backup.restore">Restaurar do Drive<small id="restore-result" role="status"></small></span><button type="button" id="restore-open" class="test-btn play-btn" aria-label="Restaurar do Drive" title="Restaurar do Drive" data-i18n-aria-label="backup.restore" data-i18n-title="backup.restore"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="restore-cancel" class="test-btn" hidden></button></div>
+              <div class="setting"><span data-i18n="backup.drive">Google Drive<small id="backup-account" role="status"></small></span><button type="button" id="backup-connect" class="test-btn" disabled></button></div>
+              <label class="setting"><span data-i18n="backup.audio">Incluir o áudio<small id="backup-audio-hint"></small></span><input type="checkbox" id="backup-audio" class="switch" role="switch" disabled /></label>
+              <div class="setting"><span data-i18n="backup.run">Fazer backup agora<small id="backup-result"></small></span><button type="button" id="backup-run" class="test-btn play-btn" disabled aria-label="Fazer backup agora" title="Fazer backup agora" data-i18n-aria-label="backup.run" data-i18n-title="backup.run"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="backup-cancel" class="test-btn" hidden></button></div>
+              <div id="restore-row" class="setting"><span data-i18n="backup.restore">Restaurar do Drive<small id="restore-result"></small></span><button type="button" id="restore-open" class="test-btn play-btn" disabled aria-label="Restaurar do Drive" title="Restaurar do Drive" data-i18n-aria-label="backup.restore" data-i18n-title="backup.restore"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg></button><button type="button" id="restore-cancel" class="test-btn" hidden></button></div>
               <div class="setting"><span data-i18n="import.label">Importar de uma pasta<small id="import-result" role="status"></small></span><button type="button" id="import-folder" class="test-btn" data-i18n="import.choose">Escolher</button></div>
             </div>
+            <p id="backup-announcer" class="visually-hidden" role="status"></p>
           </section>
           <section>
             <h2 data-i18n="settings.appearance">Aparência</h2>

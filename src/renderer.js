@@ -1235,6 +1235,7 @@ const backupNotes = {}
 const restoreChoice = { meetings: [], selected: new Set() }
 
 const isBackupUsable = (status) => status.available && status.configured && status.connected && !status.needsReconnect
+const countText = (key, n, params = {}) => t(n === 1 ? `${key}.one` : `${key}.many`, { n, ...params })
 const activePhase = () => backupProgress?.phase ?? (restoring ? 'restore' : 'backup')
 const isActivePhase = (phase) => Boolean(backupStatus?.running) && activePhase() === phase
 
@@ -1272,7 +1273,7 @@ function backupLine(status) {
   if (backupNotes.backup) return backupNotes.backup()
   if (status.error) return [`✗ ${status.error}`, 'error']
   if (!status.lastBackupAt) return [t('backup.never'), '']
-  return [`✓ ${t('backup.onDrive', { n: status.meetingsOnDrive, when: formatMoment(status.lastBackupAt) })}`, 'ok']
+  return [`✓ ${countText('backup.onDrive', status.meetingsOnDrive, { when: formatMoment(status.lastBackupAt) })}`, 'ok']
 }
 
 function restoreLine(status) {
@@ -1280,7 +1281,25 @@ function restoreLine(status) {
   if (isActivePhase('restore')) return progressLine('restore')
   if (backupNotes.restore) return backupNotes.restore()
   if (!status.restorableCount) return [t('backup.nothingToRestore'), '']
-  return [t('backup.restorable', { n: status.restorableCount, size: downloadSize(status.restorableBytes) }), '']
+  return [countText('backup.restorable', status.restorableCount, { size: downloadSize(status.restorableBytes) }), '']
+}
+
+const operationLine = (phase, status) => (phase === 'restore' ? restoreLine(status) : backupLine(status))
+
+// Progress redraws the rows every 100 ms, so screen readers only hear an operation start and how it ended.
+function announce(text) {
+  $('#backup-announcer').textContent = text
+}
+
+function announceOutcome(phase) {
+  announce(operationLine(phase, backupStatus)[0])
+}
+
+// The app schedules a round after every change, so those are announced only when they fail. An operation the user
+// asked for is announced when it starts here, and when it ends once the request answers with its note.
+function announceTransition(phase, status) {
+  if (status.running && requesting[phase]) return announce(t(phase === 'restore' ? 'backup.preparing' : 'backup.checking'))
+  if (!status.running && !requesting[phase] && status.error) announceOutcome(phase)
 }
 
 function renderOperationButtons(phase, start, cancel) {
@@ -1293,6 +1312,26 @@ function renderOperationButtons(phase, start, cancel) {
   cancel.textContent = t(cancellingBackup ? 'action.cancelling' : 'action.cancel')
 }
 
+const unavailableBackupStatus = (error) => ({
+  available: false,
+  configured: true,
+  connected: false,
+  email: null,
+  includeAudio: true,
+  needsReconnect: false,
+  lastBackupAt: null,
+  meetingsOnDrive: 0,
+  running: false,
+  error: errorText(error),
+  restorableCount: 0,
+  restorableBytes: 0,
+})
+
+// A backup:changed event can arrive before the first status read answers, and it is the newer of the two.
+function renderFirstBackupStatus(status) {
+  if (!backupStatus) renderBackup(status)
+}
+
 function forgetOperationView() {
   backupProgress = undefined
   cancellingBackup = false
@@ -1302,7 +1341,9 @@ function forgetOperationView() {
 }
 
 function renderBackup(status) {
-  if (status.running !== Boolean(backupStatus?.running)) forgetOperationView()
+  const runningChanged = status.running !== Boolean(backupStatus?.running)
+  const phase = activePhase()
+  if (runningChanged) forgetOperationView()
   backupStatus = status
   const usable = isBackupUsable(status)
   showLine('#backup-account', driveLine(status))
@@ -1318,6 +1359,7 @@ function renderBackup(status) {
   renderOperationButtons('backup', $('#backup-run'), $('#backup-cancel'))
   renderOperationButtons('restore', $('#restore-open'), $('#restore-cancel'))
   $('#restore-row').classList.toggle('suggested', suggestRestore && usable && !status.running && status.restorableCount > 0)
+  if (runningChanged) announceTransition(phase, status)
 }
 
 async function connectDrive() {
@@ -1374,6 +1416,7 @@ async function runBackupNow() {
   }
   requesting.backup = false
   renderBackup(backupStatus)
+  announceOutcome('backup')
 }
 
 function cancelBackupOperation() {
@@ -1391,6 +1434,7 @@ async function openRestoreDialog() {
     showRestoreDialog(await api.backup.restorable())
   } catch (error) {
     backupNotes.restore = errorNote(error)
+    announceOutcome('restore')
   }
   requesting.restore = false
   renderBackup(backupStatus)
@@ -1443,9 +1487,14 @@ function toggleDeletedHere() {
   renderRestoreDialog()
 }
 
+function restoreCancelledText(count) {
+  if (!count) return t('backup.restoreCancelled.none')
+  return countText('backup.restoreCancelled', count)
+}
+
 function restoreNote({ restored, cancelled }) {
-  if (cancelled) return () => [t('backup.restoreCancelled', { n: restored.length }), '']
-  return () => [`✓ ${t('backup.restored', { n: restored.length })}`, 'ok']
+  if (cancelled) return () => [restoreCancelledText(restored.length), '']
+  return () => [`✓ ${countText('backup.restored', restored.length)}`, 'ok']
 }
 
 async function restoreChosen() {
@@ -1462,11 +1511,18 @@ async function restoreChosen() {
   restoring = false
   requesting.restore = false
   renderBackup(backupStatus)
+  announceOutcome('restore')
   await refreshList()
 }
 
-function importNote({ imported, existing }) {
-  return () => [`✓ ${t('import.done', { imported: imported.length, existing: existing.length })}`, 'ok']
+function importText({ imported, existing }) {
+  const parts = [imported.length ? countText('import.imported', imported.length) : t('import.imported.none')]
+  if (existing.length) parts.push(countText('import.existing', existing.length))
+  return parts.join(', ')
+}
+
+function importNote(result) {
+  return () => [`✓ ${importText(result)}`, 'ok']
 }
 
 const importFromFolder = () =>
@@ -1479,7 +1535,7 @@ const importFromFolder = () =>
       backupNotes.import = errorNote(error)
     }
     if (result) backupNotes.import = importNote(result)
-    renderBackup(backupStatus)
+    if (backupStatus) renderBackup(backupStatus)
     if (result) await refreshList()
   })
 
@@ -1625,7 +1681,8 @@ await refreshAudioDevices()
 renderOverlayOpacity(Number($('#overlay-opacity').value))
 syncCombobox($('#theme'))
 renderMcp(await api.mcpStatus())
-renderBackup(await api.backup.status())
+// Reading the backup status can wait on a keychain prompt, so it must not hold up the meeting list.
+api.backup.status().then(renderFirstBackupStatus, (error) => renderFirstBackupStatus(unavailableBackupStatus(error)))
 
 await refreshList()
 if (meetings.length) await showMeeting(meetings[0].id)
