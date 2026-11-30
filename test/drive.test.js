@@ -19,7 +19,7 @@ function fileOfSize(bytes) {
 }
 
 function driveFor(server, options = {}) {
-  return createDrive({ getAccessToken: async () => 'token', baseUrl: server.url, ...options })
+  return createDrive({ getAccessToken: async () => 'token', baseUrl: server.url, sleep: async () => {}, ...options })
 }
 
 test('small files go up as one multipart request', async () => {
@@ -217,6 +217,89 @@ test('app properties are patched on the file', async () => {
   assert.equal(request.method, 'PATCH')
   assert.match(request.url, /^\/drive\/v3\/files\/f1/)
   assert.deepEqual(request.body, { appProperties: { hash: 'abc' } })
+})
+
+test('a 429 is retried after the Retry-After wait and then succeeds', async () => {
+  let calls = 0
+  const waits = []
+  const server = await fakeApi((req, res) => {
+    if (++calls === 1) return res.writeHead(429, { 'Retry-After': '0' }).end()
+    json(res, 200, { user: { emailAddress: 'me@example.com' } })
+  })
+
+  const email = await driveFor(server, { sleep: async (ms) => waits.push(ms) }).accountEmail()
+
+  assert.equal(email, 'me@example.com')
+  assert.deepEqual(waits, [0])
+})
+
+test('a 5xx is retried and throws with the status after the retries', async () => {
+  let calls = 0
+  const waits = []
+  const server = await fakeApi((req, res) => {
+    calls++
+    json(res, 503, { error: { message: 'busy' } })
+  })
+
+  await assert.rejects(
+    driveFor(server, { retries: 2, sleep: async (ms) => waits.push(ms) }).accountEmail(),
+    (error) => error.status === 503
+  )
+  assert.equal(calls, 3)
+  assert.deepEqual(waits, [1000, 2000])
+})
+
+test('a chunk that keeps failing with 5xx gives up after the retries', async () => {
+  const waits = []
+  const server = await fakeApi(async (req, res) => {
+    await readBody(req)
+    if (req.method === 'POST') return res.writeHead(200, { Location: `${server.url}/session/1` }).end()
+    if (req.headers['content-range'].startsWith('bytes */')) return res.writeHead(308).end()
+    res.writeHead(503, { 'Retry-After': '2' }).end()
+  })
+
+  await assert.rejects(
+    driveFor(server, { chunkBytes: 256 * 1024, retries: 2, sleep: async (ms) => waits.push(ms) })
+      .upload({ filePath: fileOfSize(614400), name: 'a.wav', parentId: 'p' }),
+    (error) => error.status === 503
+  )
+  assert.deepEqual(waits, [2000, 2000])
+})
+
+test('isolated chunk failures do not add up across a long upload', async () => {
+  let chunkRequests = 0
+  const server = await fakeApi(async (req, res) => {
+    await readBody(req)
+    if (req.method === 'POST') return res.writeHead(200, { Location: `${server.url}/session/1` }).end()
+    const range = req.headers['content-range']
+    if (range.startsWith('bytes */')) return res.writeHead(308, { Range: `bytes=0-${lastReceived}` }).end()
+    const [, start, end] = range.match(/bytes (\d+)-(\d+)\//).map(Number)
+    chunkRequests++
+    if (chunkRequests % 2 === 1 && end < 614399 && start === lastReceived + 1) {
+      return res.writeHead(503).end()
+    }
+    lastReceived = end
+    if (end === 614399) return json(res, 200, { id: 'big' })
+    res.writeHead(308, { Range: `bytes=0-${end}` }).end()
+  })
+  let lastReceived = -1
+
+  const file = await driveFor(server, { chunkBytes: 65536, retries: 1 })
+    .upload({ filePath: fileOfSize(614400), name: 'a.wav', parentId: 'p' })
+
+  assert.equal(file.id, 'big')
+})
+
+test('a download that fails mid-stream leaves no partial file', async () => {
+  const server = await fakeApi((req, res) => {
+    res.writeHead(200, { 'Content-Length': 100 })
+    res.write('partial')
+    setTimeout(() => res.destroy(), 20)
+  })
+  const destPath = path.join(tempDir(), 'out.md')
+
+  await assert.rejects(driveFor(server).download('f1', destPath))
+  assert.equal(fs.existsSync(destPath), false)
 })
 
 function json(res, status, data) {

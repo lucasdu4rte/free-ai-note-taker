@@ -7,7 +7,7 @@ const LIST_FIELDS = `nextPageToken,files(${FILE_FIELDS},parents)`
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder'
 const MULTIPART_LIMIT_BYTES = 5 * 1024 * 1024
 
-export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.com', chunkBytes = 8 * 1024 * 1024, retries = 3 }) {
+export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.com', chunkBytes = 8 * 1024 * 1024, retries = 3, sleep = wait }) {
   async function send(url, { method = 'GET', headers = {}, body } = {}, { accept = [], retryServerErrors = true } = {}) {
     let freshToken = false
     for (let attempt = 1; ; attempt++) {
@@ -21,8 +21,7 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
       }
       const retryable = res.status === 429 || (retryServerErrors && res.status >= 500)
       if (!retryable || attempt > retries) throw await httpError(res)
-      const waitSeconds = Number(res.headers.get('retry-after')) || attempt
-      await sleep(waitSeconds * 1000)
+      await sleep(retryDelaySeconds(res, attempt) * 1000)
     }
   }
 
@@ -111,8 +110,13 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
         body: chunk
       }, { accept: [308, 500, 502, 503, 504], retryServerErrors: false })
       if (res.ok) return res.json()
-      if (res.status >= 500 && ++failures > retries) throw await httpError(res)
+      if (res.status >= 500) {
+        if (++failures > retries) throw await httpError(res)
+        await sleep(retryDelaySeconds(res, failures) * 1000)
+      }
+      const previousOffset = offset
       offset = res.status === 308 ? receivedBytes(res) : await queryReceivedBytes(sessionUrl, size)
+      if (offset > previousOffset) failures = 0
       onProgress?.(offset / size)
     }
   }
@@ -133,7 +137,12 @@ export function createDrive({ getAccessToken, baseUrl = 'https://www.googleapis.
         callback(null, chunk)
       }
     })
-    await pipeline(Readable.fromWeb(res.body), countProgress, fs.createWriteStream(destPath))
+    try {
+      await pipeline(Readable.fromWeb(res.body), countProgress, fs.createWriteStream(destPath))
+    } catch (error) {
+      await fs.promises.rm(destPath, { force: true })
+      throw error
+    }
     onProgress?.(1)
   }
 
@@ -179,6 +188,11 @@ async function httpError(res) {
   return error
 }
 
-function sleep(ms) {
+function retryDelaySeconds(res, attempt) {
+  const retryAfter = res.headers.get('retry-after')
+  return retryAfter === null || Number.isNaN(Number(retryAfter)) ? attempt : Number(retryAfter)
+}
+
+function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
