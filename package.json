@@ -34,8 +34,11 @@
     "mac": {
       "target": "dmg",
       "identity": "-",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Gravar o áudio da reunião."
+        "NSMicrophoneUsageDescription": "Gravar o áudio da reunião.",
+        "NSAudioCaptureUsageDescription": "Gravar o som da reunião, com a voz dos outros participantes."
       }
     },
     "publish": [

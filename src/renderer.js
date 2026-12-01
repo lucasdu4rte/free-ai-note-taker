@@ -1,5 +1,5 @@
 import { LLM_PRESETS, TRANSCRIPTION_PRESETS, fromPreset, llmFromPreset, providerLabel } from './presets.js'
-import { STEPS, acceleratorFromKey, downloadProgressText, downloadSize, parseSummary, parseTranscript, stepStates } from './notes.js'
+import { STEPS, acceleratorFromKey, downloadProgressText, downloadSize, isDigitalSilence, parseSummary, parseTranscript, stepStates } from './notes.js'
 import { CONTENT_LANGUAGES, UI_LANGUAGES, getLocale, languageLabel, setLocale, t } from './i18n.js'
 import { translateStatic } from './i18n-dom.js'
 
@@ -39,11 +39,15 @@ let meetingSummaryLanguage = ''
 let comboCount = 0
 const combos = new WeakMap()
 
-const captureSystemAudio = api.platform === 'win32'
+const captureSystemAudio = api.platform === 'win32' || api.platform === 'darwin'
+// The Windows loopback records only the default output; the macOS tap records every app, whatever the device.
+const systemAudioFollowsDefaultOutput = api.platform === 'win32'
 const SHORT_RECORDING_NOTICE_MS = 4000
 const DEVICE_SETTLE_MS = 800
 const MIC_STORAGE_KEY = 'micDeviceId'
 const MIC_TEST_SECONDS = 5
+const MIC_SILENCE_CHECK_MS = 4000
+const MIC_SILENCE_POLL_MS = 200
 
 async function withLoading(button, task) {
   button.disabled = true
@@ -94,18 +98,70 @@ async function startRecording(attempt) {
   }
   // The worklet sends audio chunks every 250 ms and, in between, a level number every 50 ms for the overlay.
   recorder.port.onmessage = ({ data }) => (typeof data === 'number' ? api.sendLevel(data) : api.sendAudio(data))
-  return { id, context, streams, sources, recorder, micMuted: false }
+  const started = { id, context, streams, sources, recorder, micMuted: false }
+  warnIfMicIsSilent(started)
+  warnIfSystemAudioIsBlocked(streams)
+  return started
 }
 
-function micConstraints() {
+// Without the System Audio Recording permission macOS still hands out a track, but an ended one that never plays.
+function warnIfSystemAudioIsBlocked(streams) {
+  if (api.platform !== 'darwin') return
+  if (streams[1]?.getAudioTracks()[0]?.readyState === 'live') return
+  const notification = new Notification(t('systemAudio.blockedTitle'), { body: t('systemAudio.blocked') })
+  notification.onclick = () => api.openSoundSettings()
+}
+
+const micTrack = (streams) => streams[0].getAudioTracks()[0]
+
+function silentMicMessage(label) {
+  const message = t('mic.silent', { device: deviceName({ label }) })
+  if (api.platform !== 'darwin' || !/MacBook/i.test(label)) return message
+  return `${message} ${t('mic.silentLid')}`
+}
+
+// Listens to the mic alone for the first seconds: the recording mixes in the PC audio, which would hide a dead mic.
+async function warnIfMicIsSilent(current) {
+  const { context, streams } = current
+  const analyser = context.createAnalyser()
+  const source = context.createMediaStreamSource(new MediaStream([micTrack(streams)]))
+  source.connect(analyser)
+  const buffer = new Float32Array(analyser.fftSize)
+  let heardSomething = false
+  for (let waited = 0; waited < MIC_SILENCE_CHECK_MS; waited += MIC_SILENCE_POLL_MS) {
+    await new Promise((resolve) => setTimeout(resolve, MIC_SILENCE_POLL_MS))
+    if (recording !== current || current.streams !== streams || current.micMuted) return source.disconnect()
+    analyser.getFloatTimeDomainData(buffer)
+    heardSomething ||= !isDigitalSilence(buffer)
+  }
+  source.disconnect()
+  if (heardSomething) return
+  const notification = new Notification(t('mic.silentTitle'), { body: silentMicMessage(micTrack(streams).label) })
+  notification.onclick = () => api.overlay.openSettings()
+}
+
+const MIC_PROCESSING = { echoCancellation: true, noiseSuppression: true }
+
+// Chromium on macOS ignores a deviceId that is only `ideal` and opens the system default, so the chosen mic is asked
+// for as `exact`. When it is unplugged, the system default keeps the recording going instead of failing it.
+async function openMic() {
+  if (!(await api.askMicrophoneAccess())) {
+    api.openMicrophoneSettings()
+    throw new Error(t('mic.denied'))
+  }
   const micId = chosenMic()
-  // ideal, not exact: an unplugged mic falls back to the system default instead of failing the recording.
-  return { deviceId: micId ? { ideal: micId } : undefined, echoCancellation: true, noiseSuppression: true }
+  if (!micId) return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING })
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { ...MIC_PROCESSING, deviceId: { exact: micId } } })
+  } catch (error) {
+    if (error.name !== 'OverconstrainedError' && error.name !== 'NotFoundError') throw error
+    return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING })
+  }
 }
 
 // The mic comes first: muting disables streams[0].
 async function captureAudio() {
-  const streams = [await navigator.mediaDevices.getUserMedia({ audio: micConstraints() })]
+  const streams = [await openMic()]
   if (!captureSystemAudio) return streams
   try {
     const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
@@ -149,6 +205,7 @@ async function followDefaultAudioDevices() {
   current.streams = streams
   current.sources = connectSources(current.context, streams, current.recorder)
   applyMicMute(current)
+  warnIfMicIsSilent(current)
 }
 
 async function recordMicSample(onSecondsLeft, isCancelled) {
@@ -156,7 +213,7 @@ async function recordMicSample(onSecondsLeft, isCancelled) {
   const streams = []
   try {
     await context.audioWorklet.addModule('recorder-worklet.js')
-    streams.push(await navigator.mediaDevices.getUserMedia({ audio: micConstraints() }))
+    streams.push(await openMic())
     const recorder = new AudioWorkletNode(context, 'recorder', { channelCount: 1, channelCountMode: 'explicit' })
     connectSources(context, streams, recorder)
     recorder.connect(context.destination)
@@ -168,7 +225,7 @@ async function recordMicSample(onSecondsLeft, isCancelled) {
     }
     const samples = new Float32Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
     chunks.reduce((offset, chunk) => (samples.set(chunk, offset), offset + chunk.length), 0)
-    return samples
+    return { samples, micLabel: micTrack(streams).label }
   } finally {
     await releaseAudio(context, streams)
   }
@@ -852,6 +909,10 @@ const uiLanguage = await api.uiLanguage()
 let uiLanguagePreference = uiLanguage.preference
 setLocale(uiLanguage.locale)
 document.documentElement.lang = uiLanguage.locale
+if (api.platform === 'darwin') {
+  $('#output-row [data-i18n="output.label"]').dataset.i18n = 'output.labelMac'
+  $('#open-sound-settings').dataset.i18n = 'output.openMac'
+}
 translateStatic(document)
 translateStatic($('#llm-template').content)
 
@@ -956,8 +1017,10 @@ async function testGroup(group, button) {
   button.textContent = t('action.cancel')
   showTestResult(group, t('test.running'))
   try {
-    const samples = group.dataset.section === 'transcription' ? await recordMicSample((left) => showTestResult(group, t('test.speak', { seconds: left })), () => group.testRun !== run) : undefined
+    const recorded = group.dataset.section === 'transcription' ? await recordMicSample((left) => showTestResult(group, t('test.speak', { seconds: left })), () => group.testRun !== run) : undefined
     if (group.testRun !== run) return
+    if (recorded && isDigitalSilence(recorded.samples)) return finish(`✗ ${silentMicMessage(recorded.micLabel)}`, 'error')
+    const samples = recorded?.samples
     showTestResult(group, t('test.running'))
     const reply = await api.testSettings(group.dataset.section, readConfig(group), samples)
     finish(t('test.ok', { reply }), 'ok')
@@ -1245,9 +1308,20 @@ const defaultDevice = (devices, kind) => devices.find((device) => device.kind ==
 async function refreshAudioDevices() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind !== 'videoinput')
   renderMicOptions(devices)
-  $('#output-hint').textContent = t('output.hint', { device: deviceName(defaultDevice(devices, 'audiooutput')) })
+  $('#output-hint').textContent = outputHint(devices)
   if (knownDevices) warnAboutNewAudioDevice(devices)
   knownDevices = devices
+}
+
+function outputHint(devices) {
+  if (!systemAudioFollowsDefaultOutput) return t('output.hintMac')
+  return t('output.hint', { device: deviceName(defaultDevice(devices, 'audiooutput')) })
+}
+
+function automaticMicLabel(devices) {
+  const systemDefault = defaultDevice(devices, 'audioinput')
+  if (!systemDefault?.label) return t('mic.default')
+  return t('mic.defaultNamed', { device: deviceName(systemDefault) })
 }
 
 function renderMicOptions(devices) {
@@ -1255,7 +1329,7 @@ function renderMicOptions(devices) {
   const select = $('#mic-device')
   const chosen = chosenMic()
   const missing = Boolean(chosen) && !mics.some((device) => device.deviceId === chosen)
-  select.replaceChildren(new Option(t('mic.default'), ''), ...mics.map((device, index) => new Option(device.label || t('mic.numbered', { n: index + 1 }), device.deviceId)))
+  select.replaceChildren(new Option(automaticMicLabel(devices), ''), ...mics.map((device, index) => new Option(device.label || t('mic.numbered', { n: index + 1 }), device.deviceId)))
   select.value = missing ? '' : chosen
   $('#mic-hint').textContent = t(missing ? 'mic.missing' : 'mic.hint')
   syncCombobox(select)
@@ -1271,7 +1345,7 @@ function warnAboutNewAudioDevice(devices) {
   const recordedMic = devices.find((device) => device.kind === 'audioinput' && device.deviceId === chosenMic()) ?? defaultDevice(devices, 'audioinput')
   const recordedOutput = defaultDevice(devices, 'audiooutput')
   const problems = []
-  if (captureSystemAudio && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
+  if (systemAudioFollowsDefaultOutput && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
   if (mic && recordedMic?.groupId !== mic.groupId) problems.push(t('device.micElsewhere', { device: deviceName(recordedMic) }))
   const body = problems.length ? problems.join(' ') : t('device.alreadyUsed')
   const notification = new Notification(t('device.connected', { device: deviceName(output ?? mic) }), { body })
