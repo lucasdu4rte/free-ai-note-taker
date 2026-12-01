@@ -17,6 +17,7 @@
     "files": [
       "src/**/*"
     ],
+    "afterSign": "scripts/sign-mac.cjs",
     "asarUnpack": [
       "node_modules/sherpa-onnx-*/**"
     ],

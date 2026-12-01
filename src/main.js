@@ -491,8 +491,8 @@ ipcMain.handle('update:download', async () => {
 })
 
 ipcMain.on('update:cancel', () => updateDownload?.cancel())
-// macOS hands an app that never asked for the mic silence instead of an error, and the ad-hoc signed app loses the
-// permission on every reinstall, so it is asked for before each capture (no dialog once it is granted).
+// macOS hands an app that never asked for the mic silence instead of an error, so it is asked for before each capture
+// (no dialog once it is granted).
 ipcMain.handle('app:microphone-access', () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'))
 ipcMain.on('app:open-microphone-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'))
 ipcMain.on('app:open-sound-settings', () => shell.openExternal(SYSTEM_AUDIO_SETTINGS[process.platform]))

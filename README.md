@@ -81,7 +81,7 @@ O app é assinado só localmente (sem certificado da Apple), então na primeira 
 ## Cuidados no macOS
 
 - **Som da reunião:** a partir do macOS 14.2 o app grava o som de todos os apps, seja qual for o fone ou caixa de som. Na primeira gravação o macOS pede a permissão **Gravação de áudio do sistema**. Se ela for negada, só o microfone é gravado e o app avisa: libere em Ajustes > Privacidade e Segurança > Gravação de tela e áudio do sistema (ou pelo botão em Configurações > Gravação > Som do Mac).
-- **Microfone:** o app pede a permissão de microfone antes de gravar. Como ele não é assinado pela Apple, o macOS esquece a permissão a cada reinstalação e pergunta de novo. Com a tampa do MacBook fechada, o microfone embutido fica desligado. Escolha um microfone externo em Configurações > Gravação.
+- **Microfone:** o app pede a permissão de microfone na primeira gravação. A partir da 0.17.0 o macOS guarda essa permissão e o acesso às chaves entre as atualizações. Ao atualizar de uma versão anterior, ele pergunta uma última vez: clique em **Sempre permitir** no pedido de senha das chaves. Com a tampa do MacBook fechada, o microfone embutido fica desligado. Escolha um microfone externo em Configurações > Gravação.
 - **Use fone de ouvido**, pelo mesmo motivo do Windows.
 
 No Linux, por enquanto, só o microfone é gravado.
