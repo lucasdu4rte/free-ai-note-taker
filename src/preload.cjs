@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('api', {
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   cancelUpdate: () => ipcRenderer.send('update:cancel'),
   openSoundSettings: () => ipcRenderer.send('app:open-sound-settings'),
+  askMicrophoneAccess: () => ipcRenderer.invoke('app:microphone-access'),
+  openMicrophoneSettings: () => ipcRenderer.send('app:open-microphone-settings'),
   installUpdate: () => ipcRenderer.send('update:install'),
   openReleasePage: () => ipcRenderer.send('update:open-page'),
   onMeetingProgress: on('meeting:progress'),

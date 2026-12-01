@@ -1,7 +1,7 @@
 {
   "name": "free-ai-note-taker",
   "productName": "Free AI Note Taker",
-  "version": "0.14.3",
+  "version": "0.15.0",
   "description": "Grava reuniões (Teams, Meet, Zoom), transcreve localmente ou na nuvem e gera resumo com IA.",
   "author": "Lucas Duarte",
   "main": "src/main.js",
@@ -34,8 +34,11 @@
     "mac": {
       "target": "dmg",
       "identity": "-",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Gravar o áudio da reunião."
+        "NSMicrophoneUsageDescription": "Gravar o áudio da reunião.",
+        "NSAudioCaptureUsageDescription": "Gravar o som da reunião, com a voz dos outros participantes."
       }
     },
     "publish": [

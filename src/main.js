@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, utilityProcess } from 'electron'
+import { app, BrowserWindow, Menu, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -158,6 +158,11 @@ function focusMainWindow(channel, ...args) {
   win.webContents.send(channel, ...args)
 }
 
+const SYSTEM_AUDIO_SETTINGS = {
+  win32: 'ms-settings:sound',
+  darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+}
+
 ipcMain.handle('recording:start', async () => {
   const id = new Date().toLocaleString('sv').replaceAll(':', '-')
   fs.mkdirSync(meetingDir(id), { recursive: true })
@@ -165,7 +170,7 @@ ipcMain.handle('recording:start', async () => {
   fs.writeSync(fd, wavHeader(0))
   recording = { id, fd }
   const { llm } = await loadSettings()
-  const systemAudio = process.platform === 'win32'
+  const systemAudio = process.platform === 'win32' || process.platform === 'darwin'
   showOverlay({
     phase: 'recording',
     startedAt: Date.now(),
@@ -486,7 +491,11 @@ ipcMain.handle('update:download', async () => {
 })
 
 ipcMain.on('update:cancel', () => updateDownload?.cancel())
-ipcMain.on('app:open-sound-settings', () => shell.openExternal('ms-settings:sound'))
+// macOS hands an app that never asked for the mic silence instead of an error, and the ad-hoc signed app loses the
+// permission on every reinstall, so it is asked for before each capture (no dialog once it is granted).
+ipcMain.handle('app:microphone-access', () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'))
+ipcMain.on('app:open-microphone-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'))
+ipcMain.on('app:open-sound-settings', () => shell.openExternal(SYSTEM_AUDIO_SETTINGS[process.platform]))
 
 ipcMain.on('update:install', () => {
   if (recording) return
@@ -509,8 +518,11 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
   nativeTheme.themeSource = readIfExists(themeFile())?.trim() || 'system'
   applyUiLanguage(savedUiLanguage())
-  // Teams/Meet/Zoom audio comes out of the speakers: Windows lets us record it as a WASAPI loopback, no driver needed.
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  // Teams/Meet/Zoom audio comes out of the speakers: Windows records it as a WASAPI loopback and macOS 14.2+ through a
+  // CoreAudio tap, no driver needed. The video is thrown away, so on macOS it is the app's own window: any screen
+  // would need the Screen Recording permission on top of System Audio Recording.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (process.platform === 'darwin') return callback({ video: request.frame, audio: 'loopback' })
     // A zero thumbnail skips grabbing a full-screen image, which stalled the app on Windows when Gravar was clicked.
     const [source] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
     callback({ video: source, audio: 'loopback' })
