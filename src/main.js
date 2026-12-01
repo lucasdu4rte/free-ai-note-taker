@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, desktopCapturer, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, utilityProcess } from 'electron'
+import { app, BrowserWindow, Menu, desktopCapturer, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -433,6 +433,10 @@ ipcMain.handle('update:download', async () => {
 })
 
 ipcMain.on('update:cancel', () => updateDownload?.cancel())
+// macOS hands an app that never asked for the mic silence instead of an error, and the ad-hoc signed app loses the
+// permission on every reinstall, so it is asked for before each capture (no dialog once it is granted).
+ipcMain.handle('app:microphone-access', () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'))
+ipcMain.on('app:open-microphone-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'))
 ipcMain.on('app:open-sound-settings', () => shell.openExternal('ms-settings:sound'))
 
 ipcMain.on('update:install', () => {

@@ -64,6 +64,8 @@ O instalador (`Free-AI-Note-Taker-Setup-x.y.z.exe`) é por usuário: instala em 
 
 No Mac, `npm ci` e depois `npm run dist:mac`. Sai um `.dmg` para o processador do Mac que gerou (o do GitHub Actions é Apple Silicon).
 
+O app pede a permissão de microfone antes de gravar e, por não ser assinado pela Apple, o macOS esquece essa permissão a cada reinstalação e pergunta de novo.
+
 O app é assinado só localmente (sem certificado da Apple), então na primeira abertura o macOS pede confirmação em Ajustes > Privacidade e Segurança. Pelo mesmo motivo ele não se atualiza sozinho: o macOS só instala atualizações assinadas com um Developer ID. Quando sai uma versão com `.dmg`, o app avisa e abre a página da release para você baixar e instalar por cima.
 
 ## Cuidados no Windows

@@ -134,6 +134,10 @@ const MIC_PROCESSING = { echoCancellation: true, noiseSuppression: true }
 // Chromium on macOS ignores a deviceId that is only `ideal` and opens the system default, so the chosen mic is asked
 // for as `exact`. When it is unplugged, the system default keeps the recording going instead of failing it.
 async function openMic() {
+  if (!(await api.askMicrophoneAccess())) {
+    api.openMicrophoneSettings()
+    throw new Error(t('mic.denied'))
+  }
   const micId = chosenMic()
   if (!micId) return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING })
   try {
