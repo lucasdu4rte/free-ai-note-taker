@@ -39,7 +39,9 @@ let meetingSummaryLanguage = ''
 let comboCount = 0
 const combos = new WeakMap()
 
-const captureSystemAudio = api.platform === 'win32'
+const captureSystemAudio = api.platform === 'win32' || api.platform === 'darwin'
+// The Windows loopback records only the default output; the macOS tap records every app, whatever the device.
+const systemAudioFollowsDefaultOutput = api.platform === 'win32'
 const SHORT_RECORDING_NOTICE_MS = 4000
 const DEVICE_SETTLE_MS = 800
 const MIC_STORAGE_KEY = 'micDeviceId'
@@ -98,7 +100,16 @@ async function startRecording(attempt) {
   recorder.port.onmessage = ({ data }) => (typeof data === 'number' ? api.sendLevel(data) : api.sendAudio(data))
   const started = { id, context, streams, sources, recorder, micMuted: false }
   warnIfMicIsSilent(started)
+  warnIfSystemAudioIsBlocked(streams)
   return started
+}
+
+// Without the System Audio Recording permission macOS still hands out a track, but an ended one that never plays.
+function warnIfSystemAudioIsBlocked(streams) {
+  if (api.platform !== 'darwin') return
+  if (streams[1]?.getAudioTracks()[0]?.readyState === 'live') return
+  const notification = new Notification(t('systemAudio.blockedTitle'), { body: t('systemAudio.blocked') })
+  notification.onclick = () => api.openSoundSettings()
 }
 
 const micTrack = (streams) => streams[0].getAudioTracks()[0]
@@ -898,6 +909,10 @@ const uiLanguage = await api.uiLanguage()
 let uiLanguagePreference = uiLanguage.preference
 setLocale(uiLanguage.locale)
 document.documentElement.lang = uiLanguage.locale
+if (api.platform === 'darwin') {
+  $('#output-row [data-i18n="output.label"]').dataset.i18n = 'output.labelMac'
+  $('#open-sound-settings').dataset.i18n = 'output.openMac'
+}
 translateStatic(document)
 translateStatic($('#llm-template').content)
 
@@ -1293,9 +1308,14 @@ const defaultDevice = (devices, kind) => devices.find((device) => device.kind ==
 async function refreshAudioDevices() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind !== 'videoinput')
   renderMicOptions(devices)
-  $('#output-hint').textContent = t('output.hint', { device: deviceName(defaultDevice(devices, 'audiooutput')) })
+  $('#output-hint').textContent = outputHint(devices)
   if (knownDevices) warnAboutNewAudioDevice(devices)
   knownDevices = devices
+}
+
+function outputHint(devices) {
+  if (!systemAudioFollowsDefaultOutput) return t('output.hintMac')
+  return t('output.hint', { device: deviceName(defaultDevice(devices, 'audiooutput')) })
 }
 
 function automaticMicLabel(devices) {
@@ -1325,7 +1345,7 @@ function warnAboutNewAudioDevice(devices) {
   const recordedMic = devices.find((device) => device.kind === 'audioinput' && device.deviceId === chosenMic()) ?? defaultDevice(devices, 'audioinput')
   const recordedOutput = defaultDevice(devices, 'audiooutput')
   const problems = []
-  if (captureSystemAudio && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
+  if (systemAudioFollowsDefaultOutput && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
   if (mic && recordedMic?.groupId !== mic.groupId) problems.push(t('device.micElsewhere', { device: deviceName(recordedMic) }))
   const body = problems.length ? problems.join(' ') : t('device.alreadyUsed')
   const notification = new Notification(t('device.connected', { device: deviceName(output ?? mic) }), { body })
