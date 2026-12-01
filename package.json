@@ -9,8 +9,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist:win": "electron-builder --win --x64",
-    "dist:mac": "electron-builder --mac"
+    "dist:win": "node scripts/write-google-oauth.js && electron-builder --win --x64",
+    "dist:mac": "node scripts/write-google-oauth.js && electron-builder --mac"
   },
   "build": {
     "appId": "dev.lucasduarte.free-ai-note-taker",

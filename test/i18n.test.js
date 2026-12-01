@@ -19,6 +19,11 @@ test('every language has the same messages and placeholders as Portuguese', () =
   }
 })
 
+test('every singular message has its plural', () => {
+  const keys = Object.keys(MESSAGES['pt-BR'])
+  for (const key of keys.filter((name) => name.endsWith('.one'))) assert.ok(keys.includes(key.replace(/\.one$/, '.many')), key)
+})
+
 test('messages fill their placeholders in the current language', () => {
   const previous = getLocale()
   try {
