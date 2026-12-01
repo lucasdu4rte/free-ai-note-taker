@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Política de privacidade · Free AI Note Taker</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <a href="./"><img src="icon.svg" alt="Free AI Note Taker"></a>
+    <h1>Política de privacidade</h1>
+  </header>
+  <p class="muted">Última atualização: 1 de dezembro de 2026 · <a href="#en">English</a></p>
+
+  <p>O Free AI Note Taker é um app de código aberto que roda no seu computador. Ele não tem servidor, não pede cadastro e não envia nada para o desenvolvedor: nenhuma gravação, transcrição, resumo, dado de uso ou estatística.</p>
+
+  <h2>O que fica no seu computador</h2>
+  <p>Cada reunião é salva numa pasta da sua máquina (por padrão, <code>Documentos/Free AI Note Taker</code>) com o áudio, a transcrição e o resumo. As chaves de API que você cadastra ficam criptografadas pelo sistema (Keychain no macOS, DPAPI no Windows). Você pode apagar tudo a qualquer momento apagando essas pastas ou desinstalando o app.</p>
+
+  <h2>Serviços que você escolhe</h2>
+  <p>Se você escolher um serviço na nuvem para transcrever ou resumir (por exemplo Groq, Google Gemini, OpenAI ou Anthropic), o áudio ou o texto da reunião vai direto do seu computador para esse serviço, usando a sua própria chave de API. O uso desses dados segue a política de privacidade de cada serviço. Com a transcrição local (NVIDIA Parakeet) e um modelo local (Ollama), nada sai do seu computador.</p>
+  <p>O app também se conecta ao GitHub para verificar se há versão nova, e ao GitHub e ao Hugging Face para baixar os modelos de transcrição local na primeira vez. Essas conexões não enviam dados das suas reuniões.</p>
+
+  <h2>Google Drive (opcional)</h2>
+  <p>O backup só funciona se você conectar a sua conta Google em Configurações. Ao conectar:</p>
+  <ul>
+    <li>O app pede apenas a permissão <code>drive.file</code>, que dá acesso somente aos arquivos e pastas que o próprio app criou no seu Drive. Ele não vê, lê nem altera os seus outros arquivos.</li>
+    <li>O app usa esse acesso só para guardar cópias das suas reuniões numa pasta "Free AI Note Taker" do seu Drive e para trazê-las de volta quando você pede para restaurar.</li>
+    <li>O token de acesso fica guardado no seu computador, criptografado pelo sistema. Ele não é enviado ao desenvolvedor nem a terceiros.</li>
+    <li>Os dados recebidos das APIs do Google não são vendidos, não são usados para publicidade, não são usados para treinar modelos de IA e não são transferidos para ninguém.</li>
+    <li>Você pode desconectar a qualquer momento em Configurações, o que revoga o acesso, ou em <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Os arquivos já copiados continuam no seu Drive até você apagá-los.</li>
+  </ul>
+  <p>O uso e a transferência, para qualquer outro app, de informações recebidas das APIs do Google seguem a <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de dados do usuário dos serviços de API do Google</a>, incluindo os requisitos de uso limitado.</p>
+
+  <h2>Gravações e consentimento</h2>
+  <p>Você é responsável por avisar os participantes de que a reunião está sendo gravada, conforme a lei aplicável (como a LGPD).</p>
+
+  <h2>Mudanças e contato</h2>
+  <p>Mudanças nesta política são publicadas nesta página. Dúvidas podem ser enviadas pelas <a href="https://github.com/lucasdu4rte/free-ai-note-taker/issues">issues do projeto no GitHub</a>.</p>
+
+  <hr>
+
+  <section id="en" lang="en">
+    <h2>Privacy policy (English)</h2>
+    <p class="muted">Last updated: December 1, 2026</p>
+    <p>Free AI Note Taker is an open-source app that runs on your computer. It has no server, requires no account and sends nothing to the developer: no recordings, transcripts, summaries, usage data or analytics.</p>
+
+    <h3>What stays on your computer</h3>
+    <p>Each meeting is saved in a folder on your machine (by default <code>Documents/Free AI Note Taker</code>) with its audio, transcript and summary. API keys you enter are encrypted by the operating system (Keychain on macOS, DPAPI on Windows). You can delete everything at any time by deleting those folders or uninstalling the app.</p>
+
+    <h3>Services you choose</h3>
+    <p>If you pick a cloud service to transcribe or summarize (such as Groq, Google Gemini, OpenAI or Anthropic), the meeting audio or text goes straight from your computer to that service with your own API key, under that service's privacy policy. With local transcription (NVIDIA Parakeet) and a local model (Ollama), nothing leaves your computer. The app also contacts GitHub to check for updates, and GitHub and Hugging Face to download the local transcription models the first time; these requests carry no meeting data.</p>
+
+    <h3>Google Drive (optional)</h3>
+    <ul>
+      <li>The backup only runs if you connect your Google account in Settings.</li>
+      <li>The app requests only the <code>drive.file</code> scope, which gives access solely to the files and folders the app itself created in your Drive. It cannot see, read or change your other files.</li>
+      <li>The app uses this access only to store copies of your meetings in a "Free AI Note Taker" folder in your Drive and to bring them back when you ask to restore.</li>
+      <li>The access token is stored on your computer, encrypted by the operating system. It is never sent to the developer or to third parties.</li>
+      <li>Data received from Google APIs is not sold, not used for advertising, not used to train AI models and not transferred to anyone.</li>
+      <li>You can disconnect at any time in Settings, which revokes access, or at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Files already copied remain in your Drive until you delete them.</li>
+    </ul>
+    <p>Free AI Note Taker's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+    <h3>Recordings and consent</h3>
+    <p>You are responsible for telling participants that the meeting is being recorded, as required by applicable law.</p>
+
+    <h3>Changes and contact</h3>
+    <p>Changes to this policy are published on this page. Questions can be sent through the project's <a href="https://github.com/lucasdu4rte/free-ai-note-taker/issues">GitHub issues</a>.</p>
+  </section>
+
+  <footer>
+    <a href="./">Free AI Note Taker</a>
+    <a href="https://github.com/lucasdu4rte/free-ai-note-taker">GitHub</a>
+  </footer>
+</main>
+</body>
+</html>
