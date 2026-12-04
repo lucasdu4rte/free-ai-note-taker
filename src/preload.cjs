@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('api', {
   setTheme: (theme) => ipcRenderer.invoke('app:theme-set', theme),
   overlayOpacity: () => ipcRenderer.invoke('overlay:opacity'),
   setOverlayOpacity: (percent) => ipcRenderer.invoke('overlay:opacity-set', percent),
+  keepRunning: () => ipcRenderer.invoke('app:keep-running'),
+  setKeepRunning: (enabled) => ipcRenderer.invoke('app:keep-running-set', enabled),
   mcpStatus: () => ipcRenderer.invoke('mcp:status'),
   setMcp: (enabled, port) => ipcRenderer.invoke('mcp:set', enabled, port),
   checkForUpdate:() => ipcRenderer.invoke('update:check'),

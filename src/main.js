@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
+import { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -35,6 +35,7 @@ const shortcutFile = () => path.join(app.getPath('userData'), 'shortcut.txt')
 const themeFile = () => path.join(app.getPath('userData'), 'theme.txt')
 const uiLanguageFile = () => path.join(app.getPath('userData'), 'language.txt')
 const overlayOpacityFile = () => path.join(app.getPath('userData'), 'overlay-opacity.txt')
+const keepRunningFile = () => path.join(app.getPath('userData'), 'keep-running.txt')
 const mcpFile = () => path.join(app.getPath('userData'), 'mcp.json')
 const updateLogFile = () => path.join(app.getPath('userData'), 'update.log')
 const preload = path.join(import.meta.dirname, 'preload.cjs')
@@ -151,11 +152,47 @@ function hideOverlay() {
   overlay.hide()
 }
 
-function focusMainWindow(channel, ...args) {
+function showMainWindow() {
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
+}
+
+function focusMainWindow(channel, ...args) {
+  showMainWindow()
   win.webContents.send(channel, ...args)
+}
+
+let tray = null
+let quitting = false
+
+const keepsRunningOnClose = () => readIfExists(keepRunningFile())?.trim() !== 'false'
+const trayIcon = () => path.join(import.meta.dirname, 'icons', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')
+
+function refreshTrayMenu() {
+  if (!tray) return
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: t('tray.open'), click: showMainWindow },
+      { label: t(recording ? 'tray.stop' : 'tray.record'), click: () => win.webContents.send('recording:toggle') },
+      { type: 'separator' },
+      { label: t('tray.quit'), click: () => app.quit() },
+    ]),
+  )
+}
+
+function applyKeepRunning(enabled) {
+  if (!enabled) {
+    tray?.destroy()
+    tray = null
+    return
+  }
+  if (tray) return
+  tray = new Tray(trayIcon())
+  tray.setToolTip('Free AI Note Taker')
+  // macOS opens the context menu on click; Windows and Linux only on right-click, so a left click brings the window back.
+  tray.on('click', () => process.platform !== 'darwin' && showMainWindow())
+  refreshTrayMenu()
 }
 
 const SYSTEM_AUDIO_SETTINGS = {
@@ -169,6 +206,7 @@ ipcMain.handle('recording:start', async () => {
   const fd = fs.openSync(path.join(meetingDir(id), FILES.audio), 'w')
   fs.writeSync(fd, wavHeader(0))
   recording = { id, fd }
+  refreshTrayMenu()
   const { llm } = await loadSettings()
   const systemAudio = process.platform === 'win32' || process.platform === 'darwin'
   showOverlay({
@@ -191,6 +229,7 @@ ipcMain.on('recording:level', (_event, level) => overlay.webContents.send('overl
 ipcMain.handle('recording:stop', () => {
   const { id, fd } = recording
   recording = null
+  refreshTrayMenu()
   fs.closeSync(fd)
   const audio = path.join(meetingDir(id), FILES.audio)
   repairWavHeader(audio)
@@ -508,12 +547,9 @@ ipcMain.on('update:install', () => {
 
 // A second copy would fight the first over the global shortcut and the meeting being recorded.
 if (!app.requestSingleInstanceLock()) app.quit()
-app.on('second-instance', () => {
-  if (!win) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
-})
+app.on('second-instance', () => win && showMainWindow())
+// Clicking the Dock icon brings back a window that was closed to the tray.
+app.on('activate', () => win && showMainWindow())
 
 app.whenReady().then(() => {
   nativeTheme.themeSource = readIfExists(themeFile())?.trim() || 'system'
@@ -539,10 +575,17 @@ app.whenReady().then(() => {
   })
   win.removeMenu()
   win.loadFile(path.join(import.meta.dirname, 'index.html'))
+  // The window records the audio, so it is hidden instead of closed: a recording keeps going and the shortcut still works.
+  win.on('close', (event) => {
+    if (quitting || !keepsRunningOnClose()) return
+    event.preventDefault()
+    win.hide()
+  })
   // The overlay is a window too, so closing the main window has to end the app explicitly.
   win.on('closed', () => app.quit())
 
   overlay = createOverlay()
+  applyKeepRunning(keepsRunningOnClose())
 
   if (app.isPackaged) watchUpdates()
 
@@ -583,7 +626,15 @@ ipcMain.handle('app:language-set', (_event, preference) => {
   fs.writeFileSync(uiLanguageFile(), preference)
   applyUiLanguage(preference)
   overlay.webContents.send('app:language-changed', getLocale())
+  refreshTrayMenu()
   return getLocale()
+})
+
+ipcMain.handle('app:keep-running', keepsRunningOnClose)
+ipcMain.handle('app:keep-running-set', (_event, enabled) => {
+  if (typeof enabled !== 'boolean') throw new Error(t('error.invalidKeepRunning'))
+  fs.writeFileSync(keepRunningFile(), String(enabled))
+  applyKeepRunning(enabled)
 })
 
 ipcMain.handle('app:theme', () => nativeTheme.themeSource)
@@ -654,7 +705,10 @@ ipcMain.handle('mcp:set', async (_event, enabled, port) => {
   return mcpStatus()
 })
 
-app.on('before-quit', () => tellBackup((service) => service.saveManifest()))
+app.on('before-quit', () => {
+  quitting = true
+  tellBackup((service) => service.saveManifest())
+})
 
 // A second copy quits before it is ready, and globalShortcut throws if touched then.
 app.on('will-quit', () => app.isReady() && globalShortcut.unregisterAll())
