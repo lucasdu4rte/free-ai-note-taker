@@ -9,6 +9,7 @@ const PRESETS = { transcription: TRANSCRIPTION_PRESETS, llm: LLM_PRESETS }
 const SAVE_DELAY_MS = 400
 const SAVED_BADGE_MS = 2500
 const stepLabel = (step) => t(`step.${step}`)
+const countText = (key, n, params = {}) => t(n === 1 ? `${key}.one` : `${key}.many`, { n, ...params })
 const STEP_VIEWS = {
   pending: { tone: '', text: () => t('step.pending'), action: () => t('step.process') },
   running: { tone: 'busy', text: (run) => run.detail || t('step.running') },
@@ -603,6 +604,7 @@ function showView(view) {
 function writeTranscriptionConfig(config) {
   writeConfig(transcriptionGroup, config)
   renderAudioLanguageAvailability()
+  loadModels(transcriptionGroup)
 }
 
 // Parakeet has no language option: it detects the language of each stretch of speech by itself.
@@ -689,7 +691,7 @@ function writeLlmConfig(group, config) {
   writeConfig(group, config)
   group.dataset.provider = config.provider
   renderConfiguredProviders(group)
-  loadOllamaModels(group)
+  loadModels(group)
 }
 
 function switchLlmProvider(group, provider) {
@@ -861,40 +863,82 @@ function combobox(select) {
   return combo
 }
 
-async function loadOllamaModels(group) {
+const KEY_REQUIRED_PROVIDERS = new Set(['gemini', 'anthropic', 'openai', 'groq'])
+const COMPATIBLE_PROVIDERS = new Set(['custom', 'anthropic-compatible'])
+const INVALID_KEY_ERROR = /^HTTP (400|401|403)\b/
+const NO_MODELS_ENDPOINT_ERROR = /^HTTP (404|405|501)\b/
+const modelsKeyOf = (group) => {
+  const { provider, baseURL, apiKey } = readConfig(group)
+  return `${provider}\n${baseURL}\n${apiKey}`
+}
+
+function showModelHint(hint, text) {
+  hint.hidden = !text
+  hint.textContent = text ?? ''
+}
+
+function modelFailureHint(provider, baseURL, apiKey, error) {
+  const reason = errorText(error)
+  if (NO_MODELS_ENDPOINT_ERROR.test(reason)) return ''
+  if (INVALID_KEY_ERROR.test(reason)) return t(apiKey ? 'models.invalidKey' : 'models.needsKey')
+  if (COMPATIBLE_PROVIDERS.has(provider)) return ''
+  return t(provider === 'ollama' ? 'ollama.noAnswer' : 'models.noAnswer', { url: baseURL })
+}
+
+function emptyModelsHint(provider) {
+  if (COMPATIBLE_PROVIDERS.has(provider)) return ''
+  return t(provider === 'ollama' ? 'ollama.none' : 'models.none')
+}
+
+function scheduleLoadModels(group) {
+  clearTimeout(group.modelsTimer)
+  group.modelsTimer = setTimeout(() => loadModels(group), SAVE_DELAY_MS)
+}
+
+async function loadModels(group) {
+  clearTimeout(group.modelsTimer)
+  const run = (group.modelsRun = (group.modelsRun ?? 0) + 1)
+  group.modelsKey = modelsKeyOf(group)
   const hint = group.querySelector('.model-hint')
   const picker = group.querySelector('.model-picker')
   const input = group.querySelector('[name=model]')
-  const { provider, baseURL } = readConfig(group)
-  hint.hidden = provider !== 'ollama'
+  const { provider, baseURL, apiKey } = readConfig(group)
+  showModelHint(hint, '')
   comboboxOf(picker).element.hidden = true
   input.hidden = false
-  if (provider !== 'ollama') return
-  hint.textContent = t('ollama.searching')
-  let names
-  try {
-    names = await api.listModels(baseURL)
-  } catch {
-    names = undefined
+  if (provider === 'local') return
+  if (KEY_REQUIRED_PROVIDERS.has(provider) && !apiKey) {
+    showModelHint(hint, t('models.needsKey'))
+    return
   }
-  const current = readConfig(group)
-  if (current.provider !== 'ollama' || current.baseURL !== baseURL) return
-  if (!names) {
-    hint.textContent = t('ollama.noAnswer', { url: baseURL })
+  if (!baseURL) return
+  showModelHint(hint, t(provider === 'ollama' ? 'ollama.searching' : 'models.searching'))
+  let names
+  let failure
+  try {
+    names = await api.listModels({ provider, baseURL, apiKey, section: group.dataset.section })
+  } catch (error) {
+    failure = error
+  }
+  if (group.modelsRun !== run) return
+  if (failure) {
+    showModelHint(hint, modelFailureHint(provider, baseURL, apiKey, failure))
     return
   }
   if (!names.length) {
-    hint.textContent = t('ollama.none')
+    showModelHint(hint, emptyModelsHint(provider))
     return
   }
-  hint.textContent = names.length === 1 ? t('ollama.one') : t('ollama.many', { n: names.length })
+  const current = readConfig(group)
+  showModelHint(hint, countText(provider === 'ollama' ? 'ollama' : 'models', names.length))
+  // A typed model discovery does not know yet keeps its place in the list instead of being silently replaced.
+  if (current.model && !names.includes(current.model)) names = [current.model, ...names]
   picker.replaceChildren(...names.map((name) => new Option(name)))
   comboboxOf(picker).element.hidden = false
   input.hidden = true
-  if (names.includes(current.model)) picker.value = current.model
-  else input.value = names[0]
+  picker.value = current.model || names[0]
+  input.value = picker.value
   syncCombobox(picker)
-  if (!names.includes(current.model)) saveSoon()
 }
 
 function nameLlmGroup(group, index) {
@@ -947,9 +991,10 @@ function applyUiLanguage(locale) {
   renderProviderOptions()
   renderLanguageOptions()
   renderAudioLanguageAvailability()
+  loadModels(transcriptionGroup)
   llmGroups().forEach((group, index) => {
     nameLlmGroup(group, index)
-    loadOllamaModels(group)
+    loadModels(group)
   })
   for (const button of form.querySelectorAll('[data-action=test].loading')) button.textContent = t('action.cancel')
   document.querySelectorAll('select').forEach(syncCombobox)
@@ -1077,6 +1122,7 @@ form.addEventListener('input', (event) => {
   if (!group) return
   if (event.target.name === 'provider' && group.dataset.section === 'llm') switchLlmProvider(group, event.target.value)
   else if (event.target.name === 'provider') writeTranscriptionConfig({ ...fromPreset(TRANSCRIPTION_PRESETS, event.target.value), language: readConfig(group).language })
+  else if (event.target.name === 'apiKey' || event.target.name === 'baseURL') scheduleLoadModels(group)
   showTestResult(group)
   saveSoon()
 })
@@ -1087,7 +1133,10 @@ form.addEventListener('change', (event) => {
     saveSoon()
     return
   }
-  if (event.target.name === 'baseURL' && event.target.closest('[data-section=llm]')) loadOllamaModels(event.target.closest('[data-section=llm]'))
+  if (event.target.name === 'apiKey' || event.target.name === 'baseURL') {
+    const group = event.target.closest('[data-section]')
+    if (group && modelsKeyOf(group) !== group.modelsKey) loadModels(group)
+  }
 })
 
 $('#add-llm').onclick = () => {
@@ -1298,7 +1347,6 @@ const backupNotes = {}
 const restoreChoice = { meetings: [], selected: new Set() }
 
 const isBackupUsable = (status) => status.available && status.configured && status.connected && !status.needsReconnect
-const countText = (key, n, params = {}) => t(n === 1 ? `${key}.one` : `${key}.many`, { n, ...params })
 const activePhase = () => backupProgress?.phase ?? (restoring ? 'restore' : 'backup')
 const isActivePhase = (phase) => Boolean(backupStatus?.running) && activePhase() === phase
 

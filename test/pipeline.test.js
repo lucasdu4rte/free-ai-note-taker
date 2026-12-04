@@ -9,7 +9,7 @@ import { LOCAL_ASR_MODELS, downloadFile, ensureModels } from '../src/models.js'
 import { FILES, completedSteps, formatTime, isMeetingSummaryLanguage, processMeeting, summaryLanguageFor, testTranscription } from '../src/pipeline.js'
 import { STEPS } from '../src/notes.js'
 import { groupSegments, speechSegments, transcribeLocal } from '../src/transcribe.js'
-import { cleanTranscript, completeWithFallback, postJson, splitIntoBlocks, summarize, testLlm, withRequestLimits } from '../src/llm.js'
+import { chat, cleanTranscript, completeWithFallback, listModels, postJson, splitIntoBlocks, summarize, testLlm, withRequestLimits } from '../src/llm.js'
 import { encodeWav, repairWavHeader, wavHeader } from '../src/wav.js'
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'src', 'sample.wav')
@@ -368,6 +368,175 @@ test('a long meeting is summarized in parts that are then joined', async () => {
   assert.equal(requests.length, 3)
   assert.equal(requests.filter(isNotes).length, 2)
   assert.equal(requests[2][1].content, 'notas 1\n\nnotas 2')
+  server.close()
+})
+
+test('Gemini model discovery lists chat models across pages, newest first, and skips non-chat variants', async () => {
+  const requests = []
+  const server = await fakeApi((req, res) => {
+    requests.push({ url: req.url, key: req.headers['x-goog-api-key'] })
+    const url = new URL(req.url, server.url)
+    if (!url.searchParams.get('pageToken')) {
+      res.end(
+        JSON.stringify({
+          models: [
+            { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash-preview-tts', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+            { name: 'models/imagen-3.0-generate-002', supportedGenerationMethods: ['predict'] },
+            { name: 'models/gemma-3-27b-it', supportedGenerationMethods: ['generateContent'] },
+          ],
+          nextPageToken: 'page-2',
+        }),
+      )
+      return
+    }
+    res.end(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-flash-native-audio-preview', supportedGenerationMethods: ['bidiGenerateContent'] },
+        ],
+      }),
+    )
+  })
+
+  const models = await listModels({ provider: 'gemini', baseURL: `${server.url}/v1beta/openai`, apiKey: 'goog-secret' })
+
+  assert.deepEqual(models, ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-flash-latest'])
+  assert.deepEqual(requests, [
+    { url: '/v1beta/models?pageSize=1000', key: 'goog-secret' },
+    { url: '/v1beta/models?pageSize=1000&pageToken=page-2', key: 'goog-secret' },
+  ])
+  server.close()
+})
+
+test('Gemini model discovery falls back to OpenAI /models on proxies and reports rejected keys directly', async () => {
+  const proxy = await fakeApi((req, res) => {
+    if (req.url.startsWith('/v1beta/models')) return res.writeHead(404).end()
+    assert.equal(req.headers.authorization, 'Bearer proxy-key')
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'models/gemini-2.5-flash' },
+          { id: 'models/gemini-3.8-flash' },
+          { id: 'models/text-embedding-004' },
+          { id: 'models/gemini-2.5-flash-preview-tts' },
+        ],
+      }),
+    )
+  })
+  let rejectedCalls = 0
+  const rejected = await fakeApi((_req, res) => {
+    rejectedCalls++
+    res.writeHead(400).end(JSON.stringify({ error: { message: 'API key not valid' } }))
+  })
+  const ollama = await fakeApi((_req, res) => res.end(JSON.stringify({ data: [{ id: 'qwen3:8b' }, { id: 'gemma3:4b' }] })))
+
+  assert.deepEqual(await listModels({ provider: 'gemini', baseURL: `${proxy.url}/v1beta/openai`, apiKey: 'proxy-key' }), ['gemini-3.8-flash', 'gemini-2.5-flash'])
+  await assert.rejects(listModels({ provider: 'gemini', baseURL: `${rejected.url}/v1beta/openai`, apiKey: 'bad' }), /^Error: HTTP 400$/)
+  assert.equal(rejectedCalls, 1)
+  assert.deepEqual(await listModels({ provider: 'ollama', baseURL: `${ollama.url}/v1`, apiKey: '' }), ['gemma3:4b', 'qwen3:8b'])
+  proxy.close()
+  rejected.close()
+  ollama.close()
+})
+
+test('Gemini model discovery works on the native baseURL without /openai', async () => {
+  const server = await fakeApi((req, res) => {
+    assert.equal(req.headers['x-goog-api-key'], 'goog-secret')
+    res.end(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+        ],
+      }),
+    )
+  })
+
+  assert.deepEqual(await listModels({ provider: 'gemini', baseURL: `${server.url}/v1beta`, apiKey: 'goog-secret' }), ['gemini-3.8-flash'])
+  server.close()
+})
+
+test('Anthropic, OpenAI, Groq and compatible providers list task-appropriate models or report missing /models', async () => {
+  const anthropic = await fakeApi((_req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'claude-sonnet-4-6', lifecycle: 'active' },
+          { id: 'claude-haiku-5-5-20261001', lifecycle: 'active' },
+          { id: 'claude-old', lifecycle: 'deprecated' },
+          { id: 'claude-ancient', lifecycle: 'retired' },
+        ],
+        has_more: false,
+      }),
+    )
+  })
+  const openai = await fakeApi((_req, res) =>
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'gpt-4o-mini', created: 100 },
+          { id: 'gpt-5.4-mini', created: 300 },
+          { id: 'o4-mini', created: 200 },
+          { id: 'gpt-4o-mini-transcribe', created: 250 },
+          { id: 'whisper-1', created: 50 },
+          { id: 'text-embedding-3-small', created: 400 },
+          { id: 'gpt-4o-realtime-preview', created: 350 },
+        ],
+      }),
+    ),
+  )
+  const groq = await fakeApi((_req, res) =>
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'llama-3.3-70b-versatile', created: 100, active: true },
+          { id: 'openai/gpt-oss-120b', created: 200, active: true },
+          { id: 'whisper-large-v3-turbo', created: 150, active: true },
+          { id: 'llama-guard-3-8b', created: 300, active: true },
+          { id: 'decommissioned-llm', created: 400, active: false },
+        ],
+      }),
+    ),
+  )
+  const noModelsApi = await fakeApi((_req, res) => res.writeHead(404).end())
+
+  assert.deepEqual(await listModels({ provider: 'anthropic', baseURL: anthropic.url, apiKey: 'sk-ant' }), ['claude-sonnet-4-6', 'claude-haiku-5-5-20261001'])
+  assert.deepEqual(await listModels({ provider: 'openai', baseURL: openai.url, apiKey: 'sk', section: 'llm' }), ['gpt-5.4-mini', 'o4-mini', 'gpt-4o-mini'])
+  assert.deepEqual(await listModels({ provider: 'openai', baseURL: openai.url, apiKey: 'sk', section: 'transcription' }), ['gpt-4o-mini-transcribe', 'whisper-1'])
+  assert.deepEqual(await listModels({ provider: 'groq', baseURL: groq.url, apiKey: 'gsk', section: 'llm' }), ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'])
+  assert.deepEqual(await listModels({ provider: 'groq', baseURL: groq.url, apiKey: 'gsk', section: 'transcription' }), ['whisper-large-v3-turbo'])
+  await assert.rejects(listModels({ provider: 'custom', baseURL: noModelsApi.url, apiKey: '' }), /^Error: HTTP 404$/)
+  await assert.rejects(listModels({ provider: 'anthropic-compatible', baseURL: noModelsApi.url, apiKey: 'k' }), /^Error: HTTP 404$/)
+  anthropic.close()
+  openai.close()
+  groq.close()
+  noModelsApi.close()
+})
+
+test('Gemini 2.5+ non-lite models cap reasoning_effort at low so long transcript blocks stay under the timeout', async () => {
+  const bodies = []
+  const server = await fakeApi(async (req, res) => {
+    bodies.push(JSON.parse(await readBody(req)))
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+  })
+  const messages = [{ role: 'user', content: 'oi' }]
+
+  await chat({ provider: 'gemini', baseURL: server.url, apiKey: 'k', model: 'gemini-3.8-flash' }, messages)
+  await chat({ provider: 'gemini', baseURL: server.url, apiKey: 'k', model: 'gemini-3.5-flash-lite' }, messages)
+  await chat({ provider: 'gemini', baseURL: server.url, apiKey: 'k', model: 'gemini-2.0-flash' }, messages)
+  await chat({ provider: 'openai', baseURL: server.url, apiKey: 'k', model: 'gpt-5.4-mini' }, messages)
+
+  assert.equal(bodies[0].reasoning_effort, 'low')
+  assert.equal(bodies[1].reasoning_effort, undefined)
+  assert.equal(bodies[2].reasoning_effort, undefined)
+  assert.equal(bodies[3].reasoning_effort, undefined)
   server.close()
 })
 

@@ -6,7 +6,7 @@ import electronUpdater from 'electron-updater'
 import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } from './presets.js'
 import { FILES, MEETING_ID, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
 import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
-import { testLlm } from './llm.js'
+import { listModels, testLlm } from './llm.js'
 import { parseSummary, releaseUpdate, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
 import { HEADER_BYTES, SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from './wav.js'
 import { DEFAULT_MCP_PORT, httpCommand, isValidPort, mcpUrl, startMcpServer, wslCommand } from './mcp.js'
@@ -24,7 +24,6 @@ const DRAG_THRESHOLD_PX = 4
 const DRAG_POLL_MS = 16
 const MAX_TITLE_LENGTH = 120
 const MIN_RECORDING_SECONDS = 3
-const MODELS_TIMEOUT_MS = 3000
 const THEMES = ['system', 'light', 'dark']
 const OVERLAY_OPACITY = { min: 30, max: 100, default: 70 }
 
@@ -355,12 +354,7 @@ ipcMain.handle('meetings:import', async () => {
 ipcMain.handle('settings:get', loadSettings)
 ipcMain.handle('app:version', () => app.getVersion())
 ipcMain.handle('settings:save', (_event, settings) => saveSettings(settings))
-ipcMain.handle('llm:models', async (_event, baseURL) => {
-  const response = await fetch(`${baseURL.replace(/\/+$/, '')}/models`, { signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const { data } = await response.json()
-  return data.map((model) => model.id).sort()
-})
+ipcMain.handle('llm:models', (_event, config) => listModels(config))
 ipcMain.handle('settings:test', (event, section, config, samples) => {
   if (section === 'llm') return testLlm(config)
   return testTranscription(config, modelsDir(), (status) => event.sender.send('settings:test-status', section, status), transcribeInWorker, samples)

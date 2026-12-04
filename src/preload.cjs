@@ -36,7 +36,7 @@ contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   testSettings: (section, config, samples) => ipcRenderer.invoke('settings:test', section, config, samples),
-  listModels: (baseURL) => ipcRenderer.invoke('llm:models', baseURL),
+  listModels: (config) => ipcRenderer.invoke('llm:models', config),
   onTestStatus: on('settings:test-status'),
   onUpdateReady: on('update:ready'),
   onUpdateAvailable: on('update:available'),
