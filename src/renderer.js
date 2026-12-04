@@ -872,9 +872,24 @@ const modelsKeyOf = (group) => {
   return `${provider}\n${baseURL}\n${apiKey}`
 }
 
-function showModelHint(hint, text) {
+function showModelHint(hint, text, { loading = false } = {}) {
   hint.hidden = !text
   hint.textContent = text ?? ''
+  hint.classList.toggle('loading', loading)
+}
+
+function showModelField(group, field) {
+  const picker = group.querySelector('.model-picker')
+  picker.disabled = false
+  syncCombobox(picker)
+  comboboxOf(picker).element.hidden = field !== 'picker'
+  group.querySelector('[name=model]').hidden = field === 'picker'
+}
+
+function lockModelPicker(group) {
+  const picker = group.querySelector('.model-picker')
+  picker.disabled = true
+  syncCombobox(picker)
 }
 
 function modelFailureHint(provider, baseURL, apiKey, error) {
@@ -904,15 +919,15 @@ async function loadModels(group) {
   const input = group.querySelector('[name=model]')
   const { provider, baseURL, apiKey } = readConfig(group)
   showModelHint(hint, '')
-  comboboxOf(picker).element.hidden = true
-  input.hidden = false
-  if (provider === 'local') return
+  if (provider === 'local' || !baseURL) return showModelField(group, 'input')
   if (KEY_REQUIRED_PROVIDERS.has(provider) && !apiKey) {
+    showModelField(group, 'input')
     showModelHint(hint, t('models.needsKey'))
     return
   }
-  if (!baseURL) return
-  showModelHint(hint, t(provider === 'ollama' ? 'ollama.searching' : 'models.searching'))
+  // The field on screen stays put while the list loads, so a slow API does not flash the text input before the picker.
+  lockModelPicker(group)
+  showModelHint(hint, t(provider === 'ollama' ? 'ollama.searching' : 'models.searching'), { loading: true })
   let names
   let failure
   try {
@@ -922,10 +937,12 @@ async function loadModels(group) {
   }
   if (group.modelsRun !== run) return
   if (failure) {
+    showModelField(group, 'input')
     showModelHint(hint, modelFailureHint(provider, baseURL, apiKey, failure))
     return
   }
   if (!names.length) {
+    showModelField(group, 'input')
     showModelHint(hint, emptyModelsHint(provider))
     return
   }
@@ -934,11 +951,9 @@ async function loadModels(group) {
   // A typed model discovery does not know yet keeps its place in the list instead of being silently replaced.
   if (current.model && !names.includes(current.model)) names = [current.model, ...names]
   picker.replaceChildren(...names.map((name) => new Option(name)))
-  comboboxOf(picker).element.hidden = false
-  input.hidden = true
   picker.value = current.model || names[0]
   input.value = picker.value
-  syncCombobox(picker)
+  showModelField(group, 'picker')
 }
 
 function nameLlmGroup(group, index) {
