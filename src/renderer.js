@@ -1220,6 +1220,7 @@ $('#check-update').onclick = () =>
     }
   })
 $('#theme').onchange = () => confirmSaved(api.setTheme($('#theme').value))
+$('#keep-running').onchange = () => confirmSaved(api.setKeepRunning($('#keep-running').checked))
 $('#mic-device').onchange = () => {
   try {
     localStorage.setItem(MIC_STORAGE_KEY, $('#mic-device').value)
@@ -1750,6 +1751,7 @@ renderShortcut(await api.shortcut())
 renderUpdateResult()
 $('#app-version').textContent = await api.version()
 $('#theme').value = await api.theme()
+$('#keep-running').checked = await api.keepRunning()
 $('#overlay-opacity').value = await api.overlayOpacity()
 await refreshAudioDevices()
 renderOverlayOpacity(Number($('#overlay-opacity').value))
