@@ -82,10 +82,11 @@ export function wslSetupCommand({ exePath, cliPath, notesDir }) {
 }
 
 export function cliTargets({ platform, homeDir, localAppData, claudeConfigDir }) {
+  const paths = platform === 'win32' ? path.win32 : path.posix
   // WindowsApps is on every user's PATH by default, so the command works in any new terminal.
-  const command = platform === 'win32' ? path.win32.join(localAppData, 'Microsoft', 'WindowsApps', `${COMMAND_NAME}.cmd`) : path.posix.join(homeDir, '.local', 'bin', COMMAND_NAME)
-  const configDir = claudeConfigDir || path.join(homeDir, '.claude')
-  return { command, skill: path.join(configDir, 'skills', COMMAND_NAME, 'SKILL.md') }
+  const command = platform === 'win32' ? paths.join(localAppData, 'Microsoft', 'WindowsApps', `${COMMAND_NAME}.cmd`) : paths.join(homeDir, '.local', 'bin', COMMAND_NAME)
+  const configDir = claudeConfigDir || paths.join(homeDir, '.claude')
+  return { command, skill: paths.join(configDir, 'skills', COMMAND_NAME, 'SKILL.md') }
 }
 
 export function installCommand(file, platform, launch) {

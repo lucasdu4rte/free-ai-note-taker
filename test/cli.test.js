@@ -104,7 +104,10 @@ test('the command goes on the PATH and the skill in the Claude config folder', (
     skill: '/Users/ana/.claude/skills/free-ai-notes/SKILL.md',
   })
   assert.equal(cliTargets({ platform: 'linux', homeDir: '/home/ana', claudeConfigDir: '/home/ana/.config/claude' }).skill, '/home/ana/.config/claude/skills/free-ai-notes/SKILL.md')
-  assert.equal(cliTargets({ platform: 'win32', homeDir: 'C:\\Users\\Ana', localAppData: 'C:\\Users\\Ana\\AppData\\Local' }).command, 'C:\\Users\\Ana\\AppData\\Local\\Microsoft\\WindowsApps\\free-ai-notes.cmd')
+  assert.deepEqual(cliTargets({ platform: 'win32', homeDir: 'C:\\Users\\Ana', localAppData: 'C:\\Users\\Ana\\AppData\\Local' }), {
+    command: 'C:\\Users\\Ana\\AppData\\Local\\Microsoft\\WindowsApps\\free-ai-notes.cmd',
+    skill: 'C:\\Users\\Ana\\.claude\\skills\\free-ai-notes\\SKILL.md',
+  })
 })
 
 test('an installed launcher runs the CLI end to end', { skip: process.platform === 'win32' }, async () => {
