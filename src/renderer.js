@@ -955,7 +955,7 @@ function applyUiLanguage(locale) {
   document.querySelectorAll('select').forEach(syncCombobox)
   renderShortcut(...shortcutView)
   renderUpdateResult()
-  renderMcp(mcpStatus)
+  renderCli(cliStatus)
   if (backupStatus) renderBackup(backupStatus)
   if ($('#restore-dialog').open) renderRestoreDialog()
   renderProviderLabels({ transcription: readConfig(transcriptionGroup), llm: readConfig(llmGroups()[0]) })
@@ -1240,43 +1240,41 @@ $('#overlay-opacity').oninput = (event) => {
   confirmSaved(api.setOverlayOpacity(percent))
 }
 
-function mcpStatusLine({ running, error, port }) {
-  if (error === 'port-taken') return [t('mcp.portTaken', { port }), 'error']
-  if (error) return [`✗ ${error}`, 'error']
-  if (running) return [t('mcp.on', { port }), 'ok']
-  return [t('mcp.off'), '']
+function cliPartLine({ installed, path }, hintKey) {
+  return installed ? [t('cli.installedAt', { path }), 'ok'] : [t(hintKey), '']
 }
 
-let mcpStatus
-
-function renderMcp(status) {
-  mcpStatus = status
-  $('#mcp-enabled').checked = status.enabled
-  $('#mcp-port').value = status.port
-  $('#mcp-url').textContent = status.url
-  $('#mcp-http-command').textContent = status.httpCommand
-  $('#mcp-wsl-command').textContent = status.wslCommand ?? ''
-  $('#mcp-wsl-row').hidden = !status.wslCommand
-  document.querySelectorAll('.mcp-option').forEach((option) => (option.hidden = !status.enabled))
-  const [text, tone] = mcpStatusLine(status)
-  $('#mcp-result').textContent = text
-  $('#mcp-result').className = tone
+function renderCliResult(id, [text, tone]) {
+  $(id).textContent = text
+  $(id).className = tone
 }
 
-async function saveMcp() {
+let cliStatus
+
+function renderCli(status) {
+  cliStatus = status
+  $('#cli-command').checked = status.command.installed
+  $('#cli-command').disabled = !status.supported
+  $('#cli-skill').checked = status.skill.installed
+  $('#cli-wsl-command').textContent = status.wslCommand ?? ''
+  $('#cli-wsl-row').hidden = !status.wslCommand
+  document.querySelectorAll('.cli-option').forEach((option) => (option.hidden = !status.command.installed))
+  renderCliResult('#cli-command-result', status.supported ? cliPartLine(status.command, 'cli.commandHint') : [t('cli.unsupported'), ''])
+  renderCliResult('#cli-skill-result', cliPartLine(status.skill, 'cli.skillHint'))
+}
+
+async function saveCli(part, input) {
   try {
-    const status = await api.setMcp($('#mcp-enabled').checked, Number($('#mcp-port').value))
-    renderMcp(status)
-    if (!status.error) showSaveState(t('save.done'))
+    renderCli(await api.setCli(part, input.checked))
+    showSaveState(t('save.done'))
   } catch (error) {
-    $('#mcp-result').textContent = `✗ ${errorText(error)}`
-    $('#mcp-result').className = 'error'
+    input.checked = !input.checked
+    renderCliResult(`#cli-${part}-result`, [`✗ ${errorText(error)}`, 'error'])
   }
 }
 
-$('#mcp-enabled').onchange = saveMcp
-$('#mcp-restart').onclick = () => withLoading($('#mcp-restart'), saveMcp)
-$('#mcp-port').onchange = saveMcp
+$('#cli-command').onchange = (event) => saveCli('command', event.target)
+$('#cli-skill').onchange = (event) => saveCli('skill', event.target)
 document.querySelectorAll('[data-copy]').forEach((button) => {
   button.onclick = async () => {
     await navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)
@@ -1756,7 +1754,7 @@ $('#overlay-opacity').value = await api.overlayOpacity()
 await refreshAudioDevices()
 renderOverlayOpacity(Number($('#overlay-opacity').value))
 syncCombobox($('#theme'))
-renderMcp(await api.mcpStatus())
+renderCli(await api.cliStatus())
 // Reading the backup status can wait on a keychain prompt, so it must not hold up the meeting list.
 api.backup.status().then(renderFirstBackupStatus, (error) => renderFirstBackupStatus(unavailableBackupStatus(error)))
 

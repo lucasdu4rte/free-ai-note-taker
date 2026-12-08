@@ -1,0 +1,18 @@
+// Kept apart from pipeline.js so the CLI can read meetings without loading the transcription engine.
+import fs from 'node:fs'
+
+export const MEETING_ID = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/
+
+export const FILES = {
+  audio: 'audio.wav',
+  rawTranscript: 'transcricao-bruta.md',
+  transcript: 'transcricao.md',
+  summary: 'resumo.md',
+  title: 'titulo.txt',
+  lock: 'protegida.txt',
+  summaryLanguage: 'idioma-do-resumo.txt',
+}
+
+export function readIfExists(filePath) {
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : undefined
+}

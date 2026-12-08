@@ -8,18 +8,9 @@ import { cleanTranscript, completeWithFallback, summarize, withTestLimits } from
 import { encodeWav, repairWavHeader } from './wav.js'
 import { STEPS } from './notes.js'
 import { isContentLanguage, t } from './i18n.js'
+import { FILES, readIfExists } from './meeting-files.js'
 
-export const MEETING_ID = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/
-
-export const FILES = {
-  audio: 'audio.wav',
-  rawTranscript: 'transcricao-bruta.md',
-  transcript: 'transcricao.md',
-  summary: 'resumo.md',
-  title: 'titulo.txt',
-  lock: 'protegida.txt',
-  summaryLanguage: 'idioma-do-resumo.txt',
-}
+export { FILES, MEETING_ID, readIfExists } from './meeting-files.js'
 
 // A meeting's own choice: a language code, 'auto' for the language spoken, or '' to follow the settings.
 export const isMeetingSummaryLanguage = (choice) => choice === '' || choice === 'auto' || isContentLanguage(choice)
@@ -100,6 +91,3 @@ export function formatTime(seconds) {
   return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
-export function readIfExists(filePath) {
-  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : undefined
-}

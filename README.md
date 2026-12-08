@@ -14,6 +14,14 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 
 **Backup e importação:** em Configurações > Backup e importação, conecte sua conta Google e o app copia cada reunião para a pasta "Free AI Note Taker" do seu Drive, sozinho, quando ela termina de processar e quando você muda algo nela (título, proteção, tarefas, idioma do resumo). O app só enxerga no Drive os arquivos que ele mesmo criou, e o áudio é opcional (~115 MB por hora de reunião). **Restaurar do Drive** traz de volta as reuniões que faltam neste computador, por exemplo depois de formatar ou trocar de PC: você escolhe quais, e as que você apagou aqui ficam de fora até pedir para mostrá-las. **Importar de uma pasta** copia reuniões de outra pasta (uma reunião ou uma pasta com várias) sem mexer nas que já existem.
 
+**Agentes de IA no terminal:** em Configurações > Conectar agentes de IA, ligue **Comando free-ai-notes** e o app cria o comando em `~/.local/bin` (no Windows, em `%LOCALAPPDATA%\Microsoft\WindowsApps`, que já está no PATH). Ele usa o próprio executável do app para ler as reuniões, então funciona com o app fechado e não abre nenhuma porta. **Skill do Claude Code** instala `~/.claude/skills/free-ai-notes/SKILL.md`, que ensina o Claude Code a usar o comando sozinho; outros agentes (Codex, OpenCode...) usam o mesmo comando pelo terminal. No Windows, a linha **Comando no WSL** instala o comando e a skill dentro do WSL.
+
+```sh
+free-ai-notes list --json
+free-ai-notes search "contrato"
+free-ai-notes read "2026-11-10 14-30-00"
+```
+
 ## Serviços suportados
 
 | Etapa | Opção | Custo |

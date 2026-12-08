@@ -354,16 +354,11 @@
             </div>
           </section>
           <section>
-            <h2 data-i18n="settings.mcp">Conectar MCP</h2>
+            <h2 data-i18n="settings.agents">Conectar agentes de IA</h2>
             <div class="group">
-              <label class="setting"><span data-i18n="mcp.enable">Ligar servidor MCP<small id="mcp-result" role="status"></small></span><input type="checkbox" id="mcp-enabled" class="switch" role="switch" /></label>
-              <div class="setting mcp-option"><span data-i18n="mcp.restart">Reiniciar servidor<small data-i18n="mcp.restartHint">Use se um app de IA parou de ver as reuniões</small></span><button type="button" id="mcp-restart" class="test-btn" data-i18n="mcp.restartButton">Reiniciar</button></div>
-              <label class="setting mcp-option"><span data-i18n="mcp.port">Porta<small data-i18n="mcp.portHint">A padrão é 47615. Troque se outro programa já usa essa</small></span><input type="number" id="mcp-port" class="port" min="1024" max="65535" /></label>
-              <div class="setting command-row mcp-option"><span data-i18n="mcp.address">Endereço<small data-i18n="mcp.addressHint">Para qualquer app que aceite MCP por HTTP</small></span><button type="button" class="test-btn" data-copy="mcp-url" data-i18n="action.copy">Copiar</button><code id="mcp-url"></code></div>
-            </div>
-            <div class="group mcp-option">
-              <div class="setting command-row"><span>Claude Code<small data-i18n="mcp.claudeHint">Cole uma vez no terminal. Depois basta o app estar aberto</small></span><button type="button" class="test-btn" data-copy="mcp-http-command" data-i18n="action.copy">Copiar</button><code id="mcp-http-command"></code></div>
-              <div id="mcp-wsl-row" class="setting command-row"><span data-i18n="mcp.wsl">Claude Code no WSL<small data-i18n="mcp.wslHint">Cole uma vez no terminal do WSL</small></span><button type="button" class="test-btn" data-copy="mcp-wsl-command" data-i18n="action.copy">Copiar</button><code id="mcp-wsl-command"></code></div>
+              <label class="setting"><span data-i18n="cli.command">Comando free-ai-notes<small id="cli-command-result" role="status"></small></span><input type="checkbox" id="cli-command" class="switch" role="switch" /></label>
+              <label class="setting cli-option"><span data-i18n="cli.skill">Skill do Claude Code<small id="cli-skill-result" role="status"></small></span><input type="checkbox" id="cli-skill" class="switch" role="switch" /></label>
+              <div id="cli-wsl-row" class="setting command-row"><span data-i18n="cli.wsl">Comando no WSL<small data-i18n="cli.wslHint">Cole uma vez no terminal do WSL. Instala o comando e a skill lá</small></span><button type="button" class="test-btn" data-copy="cli-wsl-command" data-i18n="action.copy">Copiar</button><code id="cli-wsl-command"></code></div>
             </div>
           </section>
           <section>
