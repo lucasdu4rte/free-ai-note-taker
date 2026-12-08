@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, net, safeStorage, screen, session, shell, systemPreferences, utilityProcess } from 'electron'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import electronUpdater from 'electron-updater'
@@ -7,9 +8,10 @@ import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } fr
 import { FILES, MEETING_ID, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
 import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
 import { listModels, testLlm } from './llm.js'
-import { parseSummary, releaseUpdate, shortcutLabel, summaryPreview, toggleTask } from './notes.js'
-import { HEADER_BYTES, SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from './wav.js'
-import { DEFAULT_MCP_PORT, httpCommand, isValidPort, mcpUrl, startMcpServer, wslCommand } from './mcp.js'
+import { releaseUpdate, shortcutLabel, toggleTask } from './notes.js'
+import { floatToInt16, repairWavHeader, wavHeader } from './wav.js'
+import { CLI_PARTS, cliTargets, installCommand, installSkill, removeCommand, removeSkill, wslSetupCommand } from './cli-install.js'
+import { audioSeconds, createMeetingLibrary, readMeetingText } from './meeting-library.js'
 import { createBackupService } from './backup-service.js'
 import { oauthCredentials } from './google-auth.js'
 
@@ -35,7 +37,6 @@ const themeFile = () => path.join(app.getPath('userData'), 'theme.txt')
 const uiLanguageFile = () => path.join(app.getPath('userData'), 'language.txt')
 const overlayOpacityFile = () => path.join(app.getPath('userData'), 'overlay-opacity.txt')
 const keepRunningFile = () => path.join(app.getPath('userData'), 'keep-running.txt')
-const mcpFile = () => path.join(app.getPath('userData'), 'mcp.json')
 const updateLogFile = () => path.join(app.getPath('userData'), 'update.log')
 const preload = path.join(import.meta.dirname, 'preload.cjs')
 
@@ -44,21 +45,7 @@ function meetingDir(id) {
   return path.join(notesDir(), id)
 }
 
-const audioSeconds = (file) => (fs.existsSync(file) ? (fs.statSync(file).size - HEADER_BYTES) / (SAMPLE_RATE * 2) : 0)
-
-function meetingInfo(id) {
-  const summary = readIfExists(path.join(meetingDir(id), FILES.summary))
-  const customTitle = readIfExists(path.join(meetingDir(id), FILES.title))
-  const seconds = audioSeconds(path.join(meetingDir(id), FILES.audio))
-  return {
-    id,
-    title: customTitle || parseSummary(summary).title,
-    preview: summaryPreview(summary),
-    minutes: Math.max(1, Math.round(seconds / 60)),
-    hasSummary: summary !== undefined,
-    locked: fs.existsSync(path.join(meetingDir(id), FILES.lock)),
-  }
-}
+const meetingLibrary = createMeetingLibrary(notesDir, { hiddenIds: () => [recording?.id] })
 
 const configsWithKeys = (settings) => [settings.transcription, settings.llm, ...settings.llmFallbacks, ...Object.values(settings.llmProfiles)]
 
@@ -287,12 +274,7 @@ ipcMain.on('meeting:cancel', (_event, id) => processing.get(id)?.abort())
 
 function listMeetings() {
   fs.mkdirSync(notesDir(), { recursive: true })
-  return fs.readdirSync(notesDir()).filter((name) => MEETING_ID.test(name) && name !== recording?.id).sort().reverse().map(meetingInfo)
-}
-
-function readMeetingText(id) {
-  const file = (name) => readIfExists(path.join(meetingDir(id), name))
-  return { summary: file(FILES.summary), transcript: file(FILES.transcript) ?? file(FILES.rawTranscript) }
+  return meetingLibrary.list()
 }
 
 ipcMain.handle('meetings:list', listMeetings)
@@ -315,7 +297,7 @@ ipcMain.on('meeting:menu', (event, id, canDelete, locked) => {
 ipcMain.handle('meeting:read', (_event, id) => {
   const audio = path.join(meetingDir(id), FILES.audio)
   return {
-    ...readMeetingText(id),
+    ...readMeetingText(meetingDir(id)),
     audioUrl: fs.existsSync(audio) ? pathToFileURL(audio).href : undefined,
     done: completedSteps(meetingDir(id)),
     summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
@@ -584,7 +566,7 @@ app.whenReady().then(() => {
   if (app.isPackaged) watchUpdates()
 
   registerShortcut(readIfExists(shortcutFile())?.trim() || DEFAULT_SHORTCUT)
-  mcpStarting = applyMcpConfig(loadMcpConfig())
+  refreshCliFiles()
   backup = startBackupService()
 })
 
@@ -644,59 +626,49 @@ ipcMain.handle('app:theme-set', (_event, theme) => {
   fs.writeFileSync(themeFile(), theme)
 })
 
-const mcpMeetings = {
-  list: listMeetings,
-  read: (id) => {
-    if (id === recording?.id || !fs.existsSync(meetingDir(id))) throw new Error(`Reunião não encontrada: ${id}`)
-    return readMeetingText(id)
-  },
-}
-let mcpServer = null
-let mcpError = null
-let mcpStarting = Promise.resolve()
+const cliLaunch = () => ({ exePath: process.execPath, cliPath: path.join(import.meta.dirname, 'cli.js'), notesDir: notesDir() })
+const cliFiles = () => cliTargets({ platform: process.platform, homeDir: os.homedir(), localAppData: process.env.LOCALAPPDATA, claudeConfigDir: process.env.CLAUDE_CONFIG_DIR })
+// The portable .exe unpacks itself to a new temp folder on each run, so a launcher pointing at it would break.
+const cliSupported = () => !process.env.PORTABLE_EXECUTABLE_FILE
+const canSetUpWsl = () => process.platform === 'win32' && cliSupported()
 
-function loadMcpConfig() {
-  const saved = JSON.parse(readIfExists(mcpFile()) ?? '{}')
-  return { enabled: saved.enabled === true, port: isValidPort(saved.port) ? saved.port : DEFAULT_MCP_PORT }
+const CLI_INSTALLERS = {
+  command: (files) => installCommand(files.command, process.platform, cliLaunch()),
+  skill: (files) => installSkill(files.skill, files.command),
 }
 
-async function applyMcpConfig({ enabled, port }) {
-  await new Promise((resolve) => (mcpServer ? mcpServer.close(resolve) : resolve()))
-  mcpServer = null
-  mcpError = null
-  if (!enabled) return
-  try {
-    mcpServer = await startMcpServer(port, mcpMeetings, app.getVersion())
-  } catch (error) {
-    mcpError = error.code === 'EADDRINUSE' ? 'port-taken' : error.message
-  }
+// The launcher holds the app's path, which an update or a move can change, so the installed app rewrites it on every start.
+function refreshCliFiles() {
+  if (!app.isPackaged || !cliSupported()) return
+  const files = cliFiles()
+  for (const part of CLI_PARTS.filter((name) => fs.existsSync(files[name]))) CLI_INSTALLERS[part](files)
 }
 
-// The portable .exe unpacks itself to a new temp folder on each run, so a path saved in Claude Code would break.
-const canBridgeFromWsl = () => process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_FILE
-
-function mcpStatus() {
-  const { enabled, port } = loadMcpConfig()
+function cliStatus() {
+  const files = cliFiles()
   return {
-    enabled,
-    port,
-    running: Boolean(mcpServer),
-    error: mcpError,
-    url: mcpUrl(port),
-    httpCommand: httpCommand(port),
-    wslCommand: canBridgeFromWsl() ? wslCommand(port, process.execPath, path.join(import.meta.dirname, 'mcp-bridge.cjs')) : null,
+    supported: cliSupported(),
+    command: { installed: fs.existsSync(files.command), path: files.command },
+    skill: { installed: fs.existsSync(files.skill), path: files.skill },
+    wslCommand: canSetUpWsl() ? wslSetupCommand(cliLaunch()) : null,
   }
 }
 
-ipcMain.handle('mcp:status', async () => {
-  await mcpStarting
-  return mcpStatus()
-})
-ipcMain.handle('mcp:set', async (_event, enabled, port) => {
-  if (typeof enabled !== 'boolean' || !isValidPort(port)) throw new Error(t('error.invalidPort'))
-  fs.writeFileSync(mcpFile(), JSON.stringify({ enabled, port }))
-  await applyMcpConfig({ enabled, port })
-  return mcpStatus()
+function setCliPart(part, installed) {
+  const files = cliFiles()
+  if (installed) return CLI_INSTALLERS[part](files)
+  if (part === 'skill') return removeSkill(files.skill)
+  // The skill only tells agents how to call the command, so it goes away with it.
+  removeSkill(files.skill)
+  removeCommand(files.command)
+}
+
+ipcMain.handle('cli:status', cliStatus)
+ipcMain.handle('cli:set', (_event, part, installed) => {
+  if (!CLI_PARTS.includes(part) || typeof installed !== 'boolean') throw new Error(t('error.invalidCliPart', { part }))
+  if (!cliSupported()) throw new Error(t('cli.unsupported'))
+  setCliPart(part, installed)
+  return cliStatus()
 })
 
 app.on('before-quit', () => {
