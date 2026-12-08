@@ -27,3 +27,17 @@ export async function completeWithClaude(config, system, text) {
     .join('')
     .trim()
 }
+
+export async function listClaudeModels({ apiKey, baseURL, timeoutMs }) {
+  const client = new Anthropic({ apiKey, baseURL: baseURL || undefined, maxRetries: 0, timeout: timeoutMs })
+  const models = []
+  try {
+    for await (const model of client.models.list({ limit: 1000 })) models.push(model)
+  } catch (error) {
+    if (error.status) throw new Error(`HTTP ${error.status}`)
+    throw error
+  }
+  const active = models.filter((model) => model.lifecycle !== 'retired' && model.lifecycle !== 'deprecated')
+  const usable = active.length ? active : models.filter((model) => model.lifecycle !== 'retired')
+  return usable.map((model) => model.id)
+}

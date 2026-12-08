@@ -1,4 +1,4 @@
-import { completeWithClaude } from './anthropic.js'
+import { completeWithClaude, listClaudeModels } from './anthropic.js'
 import { isContentLanguage, languageName, t } from './i18n.js'
 
 const CLEANUP_PROMPT = `Você recebe um trecho de transcrição automática de uma reunião, com marcações de tempo [mm:ss].
@@ -31,12 +31,20 @@ const NOTES_PROMPT = `Você recebe uma parte da transcrição de uma reunião lo
 Anote em Markdown, no idioma da reunião, só o que aparece nesta parte: assuntos, decisões, tarefas (com responsável e prazo quando mencionados) e números citados.
 Seja breve, sem título nem introdução.`
 
-const CLEANUP_BLOCK_CHARS = 6000
+const CLEANUP_BLOCK_CHARS = 4000
 // About 15 minutes of talk: keeps every request under Groq's free per-minute token cap, small local context windows and the 30 s default limit.
 const SUMMARY_BLOCK_CHARS = 12_000
 const MAX_RETRIES = 3
 // The settings test should answer fast with the real error instead of sitting through rate-limit retries.
 const TEST_LIMITS = { retries: 0, timeoutMs: 30_000 }
+const MODELS_TIMEOUT_MS = 10_000
+const OLLAMA_MODELS_TIMEOUT_MS = 3000
+// Gemini's model list also carries TTS, image, embedding, robotics and Live-only models that reject text /chat/completions.
+const NON_CHAT_GEMINI_MODEL = /-(?:tts|image|embedding|robotics|computer-use|audio)(?:-|$)/i
+const TRANSCRIPTION_MODEL = /whisper|transcribe/i
+const OPENAI_CHAT_PREFIX = /^(?:gpt-|o\d|chatgpt-)/i
+const OPENAI_NON_CHAT = /-(?:transcribe|tts|realtime|audio|image|embedding|moderation|instruct)(?:-|$)/i
+const GROQ_NON_CHAT = /whisper|transcribe|tts|guard|embed|orpheus/i
 
 export async function cleanTranscript(transcript, complete, onStatus) {
   const blocks = splitIntoBlocks(transcript, CLEANUP_BLOCK_CHARS)
@@ -93,6 +101,96 @@ export function testLlm(config) {
 }
 
 const ANTHROPIC_API_PROVIDERS = ['anthropic', 'anthropic-compatible']
+const stripModelsPrefix = (name = '') => name.replace(/^models\//, '')
+const isGeminiChatId = (id) => id.startsWith('gemini-') && !NON_CHAT_GEMINI_MODEL.test(id)
+const isGeminiChatModel = (model) => model.supportedGenerationMethods?.includes('generateContent') && isGeminiChatId(stripModelsPrefix(model.name))
+const geminiVersion = (id) => Number(id.match(/^gemini-(\d+(?:\.\d+)?)/)?.[1] ?? -1)
+const isGeminiLatestAlias = (id) => /^gemini-(?:flash|pro)-latest$/i.test(id)
+const geminiSupportsLowEffort = (id = '') => !id.includes('-lite') && (geminiVersion(id) >= 2.5 || isGeminiLatestAlias(id))
+const uniqueIds = (models) => [...new Set(models.map((model) => model.id).filter(Boolean))]
+
+function compareGeminiModels(a, b) {
+  const versionDiff = geminiVersion(b) - geminiVersion(a)
+  if (versionDiff) return versionDiff
+  return a.localeCompare(b, undefined, { numeric: true })
+}
+
+function compareByNewest(a, b) {
+  const createdDiff = (b.created ?? 0) - (a.created ?? 0)
+  if (createdDiff) return createdDiff
+  return a.id.localeCompare(b.id, undefined, { numeric: true })
+}
+
+export function listModels({ provider, baseURL, apiKey, section = 'llm' }, { timeoutMs } = {}) {
+  const limit = timeoutMs ?? (provider === 'ollama' ? OLLAMA_MODELS_TIMEOUT_MS : MODELS_TIMEOUT_MS)
+  if (ANTHROPIC_API_PROVIDERS.includes(provider)) return listClaudeModels({ apiKey, baseURL, timeoutMs: limit })
+  if (provider === 'gemini') return listGeminiModels(baseURL, apiKey, limit)
+  if (provider === 'openai') return listOpenAiProviderModels(baseURL, apiKey, section, limit)
+  if (provider === 'groq') return listGroqModels(baseURL, apiKey, section, limit)
+  return listCompatibleModels(baseURL, apiKey, limit)
+}
+
+async function fetchOpenAiModelEntries(baseURL, apiKey, timeoutMs) {
+  const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+  const data = await getJson(`${baseURL.replace(/\/+$/, '')}/models`, headers, timeoutMs)
+  if (!Array.isArray(data?.data)) throw new Error('HTTP 404')
+  return data.data
+}
+
+async function listCompatibleModels(baseURL, apiKey, timeoutMs) {
+  const entries = await fetchOpenAiModelEntries(baseURL, apiKey, timeoutMs)
+  return uniqueIds(entries).sort()
+}
+
+async function listOpenAiProviderModels(baseURL, apiKey, section, timeoutMs) {
+  const entries = await fetchOpenAiModelEntries(baseURL, apiKey, timeoutMs)
+  const keep =
+    section === 'transcription'
+      ? (model) => TRANSCRIPTION_MODEL.test(model.id)
+      : (model) => OPENAI_CHAT_PREFIX.test(model.id) && !OPENAI_NON_CHAT.test(model.id)
+  return uniqueIds(entries.filter(keep).sort(compareByNewest))
+}
+
+async function listGroqModels(baseURL, apiKey, section, timeoutMs) {
+  const entries = (await fetchOpenAiModelEntries(baseURL, apiKey, timeoutMs)).filter((model) => model.active !== false)
+  const keep = section === 'transcription' ? (model) => TRANSCRIPTION_MODEL.test(model.id) : (model) => !GROQ_NON_CHAT.test(model.id)
+  return uniqueIds(entries.filter(keep).sort(compareByNewest))
+}
+
+// The native /v1beta/models endpoint paginates and marks chat models with supportedGenerationMethods, which the
+// OpenAI-shaped /models lacks, so it is tried on every Gemini baseURL; proxies that reject it fall back to /models.
+async function listGeminiModels(baseURL, apiKey, timeoutMs) {
+  const clean = baseURL.replace(/\/+$/, '')
+  const nativeRoot = clean.endsWith('/openai') ? clean.slice(0, -'/openai'.length) : clean
+  const nativeIds = await fetchNativeGeminiModels(nativeRoot, apiKey, timeoutMs)
+  if (nativeIds?.length) return [...new Set(nativeIds)].sort(compareGeminiModels)
+  const entries = await fetchOpenAiModelEntries(clean, apiKey, timeoutMs)
+  return [...new Set(entries.map((model) => stripModelsPrefix(model.id)).filter(isGeminiChatId))].sort(compareGeminiModels)
+}
+
+async function fetchNativeGeminiModels(rootUrl, apiKey, timeoutMs) {
+  const ids = []
+  let pageToken = ''
+  do {
+    const query = new URLSearchParams(pageToken ? { pageSize: '1000', pageToken } : { pageSize: '1000' })
+    const response = await fetch(`${rootUrl}/models?${query}`, {
+      headers: apiKey ? { 'x-goog-api-key': apiKey } : {},
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (response.status === 404 && !pageToken) return null
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const data = await response.json()
+    ids.push(...(data.models ?? []).filter(isGeminiChatModel).map((model) => stripModelsPrefix(model.name)))
+    pageToken = data.nextPageToken ?? ''
+  } while (pageToken)
+  return ids
+}
+
+async function getJson(url, headers, timeoutMs) {
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
 
 function complete(config, system, text) {
   if (ANTHROPIC_API_PROVIDERS.includes(config.provider)) return completeWithClaude(config, system, text)
@@ -114,7 +212,9 @@ export function splitIntoBlocks(text, maxChars) {
 }
 
 export async function chat(config, messages) {
-  const data = await postJson(`${config.baseURL}/chat/completions`, config.apiKey, JSON.stringify({ model: config.model, messages }), config)
+  // Gemini 2.5+ thinking models default to medium/high reasoning, which can exceed 30 s when rewriting a full transcript block.
+  const reasoning = config.provider === 'gemini' && geminiSupportsLowEffort(config.model) ? { reasoning_effort: 'low' } : {}
+  const data = await postJson(`${config.baseURL}/chat/completions`, config.apiKey, JSON.stringify({ model: config.model, ...reasoning, messages }), config)
   // Reasoning models served by Ollama/Groq may inline their thinking.
   return data.choices[0].message.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
 }
