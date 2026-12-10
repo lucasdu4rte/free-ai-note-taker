@@ -35,6 +35,8 @@ const CLEANUP_BLOCK_CHARS = 4000
 // About 15 minutes of talk: keeps every request under Groq's free per-minute token cap, small local context windows and the 30 s default limit.
 const SUMMARY_BLOCK_CHARS = 12_000
 const MAX_RETRIES = 3
+const MAX_ROUNDS = 3
+const ROUND_WAIT_MS = 10_000
 // The settings test should answer fast with the real error instead of sitting through rate-limit retries.
 const TEST_LIMITS = { retries: 0, timeoutMs: 30_000 }
 const MODELS_TIMEOUT_MS = 10_000
@@ -46,11 +48,15 @@ const OPENAI_CHAT_PREFIX = /^(?:gpt-|o\d|chatgpt-)/i
 const OPENAI_NON_CHAT = /-(?:transcribe|tts|realtime|audio|image|embedding|moderation|instruct)(?:-|$)/i
 const GROQ_NON_CHAT = /whisper|transcribe|tts|guard|embed|orpheus/i
 
-export async function cleanTranscript(transcript, complete, onStatus) {
+const NOTHING_REVIEWED = { blocks: [], store: () => {} }
+
+// Every reviewed block goes to `reviewed.store`, so a run that stops halfway is resumed instead of paid for again.
+export async function cleanTranscript(transcript, complete, onStatus, reviewed = NOTHING_REVIEWED) {
   const blocks = splitIntoBlocks(transcript, CLEANUP_BLOCK_CHARS)
-  const cleaned = []
-  for (const [i, block] of blocks.entries()) {
-    cleaned.push(await complete(CLEANUP_PROMPT, block, t('status.cleaning', { i: i + 1, n: blocks.length }), onStatus))
+  const cleaned = reviewed.blocks.slice(0, blocks.length)
+  for (let i = cleaned.length; i < blocks.length; i++) {
+    cleaned.push(await complete(CLEANUP_PROMPT, blocks[i], t('status.cleaning', { i: i + 1, n: blocks.length }), onStatus))
+    reviewed.store(cleaned)
   }
   return cleaned.join('\n')
 }
@@ -67,30 +73,45 @@ export async function summarize(transcript, complete, onStatus, language = '') {
   return complete(prompt, notes.join('\n\n'), t('status.joiningSummary'), onStatus)
 }
 
+// A wrong key, an empty balance or an unknown model will not fix itself, unlike a timeout, a rate limit or a server error.
+const isPermanentFailure = (error) => error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429
+
+const startingAt = (items, first) => {
+  const index = Math.max(0, items.indexOf(first))
+  return [...items.slice(index), ...items.slice(0, index)]
+}
+
 // The meeting stays on the service that answered, so a service that is down is not tried again for every block.
-export function completeWithFallback(configs) {
-  let active = 0
-  const failures = []
+// A service that only hiccuped stays in line: when the others fail too it gets another round instead of sinking the whole step.
+export function completeWithFallback(configs, { roundWaitMs = ROUND_WAIT_MS } = {}) {
+  const rounds = configs.length > 1 ? MAX_ROUNDS : 1
+  let available = configs
+  let preferred = configs[0]
   return async (system, text, label, onStatus = () => {}) => {
-    for (; active < configs.length; active++) {
-      const config = configs[active]
-      const isLast = active === configs.length - 1
-      onStatus(`${label} · ${config.model}${active ? ' (fallback)' : ''}`)
-      try {
-        return await complete(withRequestLimits(config, isLast), system, text)
-      } catch (error) {
-        if (config.signal?.aborted) throw error
-        failures.push(`${config.model}: ${error.message}`)
-        if (isLast) throw new Error(failures.join(' · '))
+    const failures = new Map()
+    for (let round = 1; ; round++) {
+      for (const config of startingAt(available, preferred)) {
+        onStatus(`${label} · ${config.model}${config === configs[0] ? '' : ' (fallback)'}`)
+        try {
+          const answer = await complete(withRequestLimits(config, configs.length === 1), system, text)
+          preferred = config
+          return answer
+        } catch (error) {
+          if (config.signal?.aborted) throw error
+          failures.set(config.model, error.message)
+          if (isPermanentFailure(error)) available = available.filter((other) => other !== config)
+        }
       }
+      if (!available.length || round === rounds) throw new Error([...failures].map(([model, message]) => `${model}: ${message}`).join(' · '))
+      await sleep(roundWaitMs * round, configs[0].signal)
     }
   }
 }
 
-// With a reserve next in line, a failing service hands over at once instead of ~60 s of backoff.
-export const withRequestLimits = (config, isLast) => ({
+// With a reserve in line, a failing service hands over at once instead of ~60 s of backoff.
+export const withRequestLimits = (config, isOnlyService) => ({
   ...config,
-  retries: isLast ? MAX_RETRIES : 0,
+  retries: isOnlyService ? MAX_RETRIES : 0,
   timeoutMs: Number(config.timeoutSeconds) * 1000 || undefined,
 })
 
@@ -242,7 +263,7 @@ export async function postJson(url, apiKey, body, { retries = MAX_RETRIES, timeo
     return postJson(url, apiKey, body, { retries: retries - 1, timeoutMs, signal })
   }
   const detail = data?.error?.message ?? data?.[0]?.error?.message ?? JSON.stringify(data)
-  throw new Error(t('error.http', { host: new URL(url).host, status: res.status, detail }))
+  throw Object.assign(new Error(t('error.http', { host: new URL(url).host, status: res.status, detail })), { status: res.status })
 }
 
 function sleep(ms, signal) {
