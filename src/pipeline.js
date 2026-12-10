@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sherpa from 'sherpa-onnx-node'
-import { LOCAL_ASR_MODELS, VAD_MODEL, ensureModels } from './models.js'
+import { VAD_FILES, ensureModels, localAsrFiles } from './models.js'
+import { localModel } from './local-models.js'
 import { speechSegments, transcribeCloud, transcribeLocal } from './transcribe.js'
 import { cleanTranscript, completeWithFallback, summarize, withTestLimits } from './llm.js'
 import { encodeWav, repairWavHeader } from './wav.js'
@@ -71,7 +72,7 @@ export async function testTranscription(config, modelsDir, onStatus = () => {}, 
 
 export async function transcribe(audioPath, config, modelsDir, onStatus) {
   const local = config.provider === 'local'
-  const models = await ensureModels(modelsDir, local ? LOCAL_ASR_MODELS : VAD_MODEL, onStatus)
+  const models = await ensureModels(modelsDir, local ? localAsrFiles(config.localModel) : VAD_FILES, onStatus)
 
   repairWavHeader(audioPath)
   // Electron forbids external (native-owned) buffers, so ask sherpa-onnx for a copied one.
@@ -79,7 +80,9 @@ export async function transcribe(audioPath, config, modelsDir, onStatus) {
   onStatus(t('status.detectingSpeech'))
   const segments = await speechSegments(samples, models.vad)
 
-  const lines = local ? await transcribeLocal(segments, models, onStatus) : await transcribeCloud(segments, config, onStatus)
+  const lines = local
+    ? await transcribeLocal(segments, models, onStatus, { engine: localModel(config.localModel).engine, language: config.language })
+    : await transcribeCloud(segments, config, onStatus)
   return lines.map(({ start, text }) => `[${formatTime(start)}] ${text}`).join('\n')
 }
 

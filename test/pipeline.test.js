@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import sherpa from 'sherpa-onnx-node'
-import { LOCAL_ASR_MODELS, downloadFile, ensureModels } from '../src/models.js'
+import { deleteLocalModel, downloadFile, ensureModels, localAsrFiles, localModelStatus } from '../src/models.js'
 import { FILES, completedSteps, formatTime, isMeetingSummaryLanguage, processMeeting, summaryLanguageFor, testTranscription } from '../src/pipeline.js'
 import { STEPS } from '../src/notes.js'
 import { groupSegments, speechSegments, transcribeLocal } from '../src/transcribe.js'
@@ -81,6 +81,36 @@ test('a missing model file is not retried', async () => {
   await assert.rejects(downloadFile(`${server.url}/x.onnx`, path.join(tmp(), 'x.onnx'), () => {}), /HTTP 404/)
   assert.equal(calls, 1)
   server.close()
+})
+
+test('a cancelled model download stops at once and leaves no partial file', async () => {
+  let calls = 0
+  const server = await fakeApi((_req, res) => {
+    calls++
+    res.writeHead(200, { 'content-length': 10 })
+    res.write('half')
+  })
+  const file = path.join(tmp(), 'model.onnx')
+  const controller = new AbortController()
+  const download = downloadFile(`${server.url}/model.onnx`, file, () => controller.abort(), controller.signal)
+  await assert.rejects(download, { name: 'AbortError' })
+  assert.equal(calls, 1)
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), [])
+  server.closeAllConnections()
+  server.close()
+})
+
+test('a local model counts as downloaded only with all of its files, and deleting it keeps the other models', () => {
+  const dir = tmp()
+  const files = (id) => Object.values(localAsrFiles(id)).map((url) => path.join(dir, path.basename(url)))
+  for (const file of [...files('parakeet-v3'), ...files('whisper-small').slice(0, 2)]) fs.writeFileSync(file, 'x')
+
+  assert.deepEqual(localModelStatus(dir), { 'parakeet-v3': true, 'whisper-turbo': false, 'whisper-small': false })
+
+  deleteLocalModel(dir, 'parakeet-v3')
+
+  assert.equal(localModelStatus(dir)['parakeet-v3'], false)
+  assert.ok(fs.existsSync(path.join(dir, 'silero_vad.onnx')))
 })
 
 test('the connection test reports a rate limit at once instead of retrying', async () => {
@@ -555,7 +585,7 @@ function claudeMessage(content) {
 const hasLocalModel =fs.existsSync(path.join(MODELS_DIR, 'encoder.int8.onnx'))
 
 test('the local NVIDIA Parakeet model transcribes Portuguese', { skip: !hasLocalModel && 'set MODELS_DIR' }, async () => {
-  const models = await ensureModels(MODELS_DIR, LOCAL_ASR_MODELS)
+  const models = await ensureModels(MODELS_DIR, localAsrFiles('parakeet-v3'))
   const segments = await speechSegments(sherpa.readWave(FIXTURE).samples, models.vad)
   const lines = await transcribeLocal(segments, models, () => {})
   assert.match(lines.map((l) => l.text).join(' ').toLowerCase(), /bom dia.*reunião de planejamento/)

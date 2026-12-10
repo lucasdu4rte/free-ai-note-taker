@@ -43,13 +43,17 @@ export async function speechSegments(samples, vadModel) {
   return segments
 }
 
-export async function transcribeLocal(segments, models, onStatus) {
+const ENGINE_CONFIG = {
+  transducer: (files) => ({ transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner }, modelType: 'nemo_transducer' }),
+  whisper: (files, language) => ({ whisper: { encoder: files.encoder, decoder: files.decoder, language: isContentLanguage(language) ? language : '', task: 'transcribe' } }),
+}
+
+export async function transcribeLocal(segments, files, onStatus, { engine = 'transducer', language = '' } = {}) {
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
-      transducer: { encoder: models.encoder, decoder: models.decoder, joiner: models.joiner },
-      tokens: models.tokens,
-      modelType: 'nemo_transducer',
+      ...ENGINE_CONFIG[engine](files, language),
+      tokens: files.tokens,
       numThreads: Math.min(4, os.availableParallelism()),
       provider: 'cpu',
     },
