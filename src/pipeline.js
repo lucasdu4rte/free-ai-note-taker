@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,11 +26,30 @@ const SAMPLE_AUDIO = path.join(import.meta.dirname, 'sample.wav')
 
 const STEP_OUTPUTS = { transcribe: FILES.rawTranscript, clean: FILES.transcript, summarize: FILES.summary }
 
+// Tied to the raw transcript it came from, so transcribing again never reuses blocks reviewed for the older text.
+function reviewedBlocks(progressFile, rawTranscript) {
+  const source = createHash('sha256').update(rawTranscript).digest('hex')
+  return {
+    blocks: readProgress(progressFile, source),
+    store: (blocks) => fs.writeFileSync(progressFile, JSON.stringify({ source, blocks })),
+  }
+}
+
+function readProgress(progressFile, source) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(progressFile, 'utf8'))
+    return saved.source === source && Array.isArray(saved.blocks) ? saved.blocks : []
+  } catch {
+    return []
+  }
+}
+
 export const completedSteps = (dir) => STEPS.filter((step) => fs.existsSync(path.join(dir, STEP_OUTPUTS[step])))
 
 // Starting at `from` reuses the earlier outputs, so retrying a failed LLM step (e.g. a free-tier quota) never redoes the transcription.
 // transcribeAudio is swappable so the app can run it in a separate process (see main.js transcribeInWorker).
 // A step's file is written only when the step finishes, so cancelling (signal) keeps every earlier step and the next run resumes there.
+// The review also keeps the blocks it finished, so a failure or a cancel on block 8 of 9 does not send the first 7 again.
 export async function processMeeting(dir, settings, modelsDir, onProgress = () => {}, from = STEPS[0], transcribeAudio = transcribe, signal = undefined) {
   if (!STEPS.includes(from)) throw new Error(t('error.invalidStep', { step: from }))
   const file = (name) => path.join(dir, name)
@@ -42,7 +62,10 @@ export async function processMeeting(dir, settings, modelsDir, onProgress = () =
       if (!raw) throw new Error(t('error.noSpeech'))
       return raw
     },
-    clean: (report) => cleanTranscript(read('transcribe'), complete, report),
+    clean: (report) => {
+      const rawTranscript = read('transcribe')
+      return cleanTranscript(rawTranscript, complete, report, reviewedBlocks(file(FILES.cleanProgress), rawTranscript))
+    },
     summarize: (report) => summarize(read('clean'), complete, report, summaryLanguage),
   }
   for (const step of STEPS.slice(STEPS.indexOf(from))) {
@@ -51,6 +74,7 @@ export async function processMeeting(dir, settings, modelsDir, onProgress = () =
     const output = await run[step]((detail) => onProgress(step, detail))
     signal?.throwIfAborted()
     fs.writeFileSync(file(STEP_OUTPUTS[step]), output)
+    if (step === 'clean') fs.rmSync(file(FILES.cleanProgress), { force: true })
   }
 }
 

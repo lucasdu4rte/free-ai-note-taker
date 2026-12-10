@@ -7,6 +7,7 @@ export const FILES = {
   audio: 'audio.wav',
   rawTranscript: 'transcricao-bruta.md',
   transcript: 'transcricao.md',
+  cleanProgress: 'revisao-parcial.json',
   summary: 'resumo.md',
   title: 'titulo.txt',
   lock: 'protegida.txt',

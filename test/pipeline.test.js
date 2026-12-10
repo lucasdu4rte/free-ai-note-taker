@@ -322,14 +322,92 @@ test('a failing service hands the rest of the meeting to the reserve', async () 
 test('when every service fails the error names each one', async () => {
   const down = await fakeApi((_req, res) => res.writeHead(503).end(JSON.stringify({ error: { message: 'high demand' } })))
   const badKey = await fakeApi((_req, res) => res.writeHead(401).end(JSON.stringify({ error: { message: 'invalid key' } })))
-  const complete = completeWithFallback([
-    { provider: 'custom', baseURL: down.url, model: 'principal' },
-    { provider: 'custom', baseURL: badKey.url, model: 'reserva' },
-  ])
+  const complete = completeWithFallback(
+    [
+      { provider: 'custom', baseURL: down.url, model: 'principal' },
+      { provider: 'custom', baseURL: badKey.url, model: 'reserva' },
+    ],
+    { roundWaitMs: 1 },
+  )
 
   await assert.rejects(summarize('texto', complete), /principal: .*HTTP 503: high demand · reserva: .*HTTP 401: invalid key/)
   down.close()
   badKey.close()
+})
+
+test('a service that only hiccuped is tried again when the reserves fail too', async () => {
+  const calls = []
+  const answer = (res, content) => res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+  const primary = await fakeApi((_req, res) => {
+    calls.push('principal')
+    if (calls.filter((name) => name === 'principal').length === 1) return res.writeHead(503).end(JSON.stringify({ error: { message: 'high demand' } }))
+    answer(res, 'ok')
+  })
+  const noBalance = await fakeApi((_req, res) => {
+    calls.push('reserva')
+    res.writeHead(402).end(JSON.stringify({ error: { message: 'balance is empty' } }))
+  })
+  const complete = completeWithFallback(
+    [
+      { provider: 'custom', baseURL: primary.url, model: 'principal' },
+      { provider: 'custom', baseURL: noBalance.url, model: 'reserva' },
+    ],
+    { roundWaitMs: 1 },
+  )
+
+  const twoBlocks = `${'a'.repeat(4000)}\n${'b'.repeat(4000)}`
+  assert.equal(await cleanTranscript(twoBlocks, complete, () => {}), 'ok\nok')
+
+  assert.deepEqual(calls, ['principal', 'reserva', 'principal', 'principal'])
+  primary.close()
+  noBalance.close()
+})
+
+test('a review that failed halfway resumes from the blocks already reviewed', async () => {
+  let failOnBlock = 'c'
+  const reviewed = []
+  const server = await fakeApi(async (req, res) => {
+    const { messages } = JSON.parse(await readBody(req))
+    if (messages[0].content.includes('atas de reunião')) return res.end(JSON.stringify({ choices: [{ message: { content: '## Resumo\nOk.' } }] }))
+    const block = messages[1].content[0]
+    if (block === failOnBlock) return res.writeHead(400).end(JSON.stringify({ error: { message: 'bad request' } }))
+    reviewed.push(block)
+    res.end(JSON.stringify({ choices: [{ message: { content: block.toUpperCase() } }] }))
+  })
+  const dir = tmp()
+  const rawTranscript = ['a', 'b', 'c'].map((letter) => letter.repeat(4000)).join('\n')
+  fs.writeFileSync(path.join(dir, FILES.rawTranscript), rawTranscript)
+  const settings = { llm: { provider: 'custom', baseURL: server.url, model: 'm' }, llmFallbacks: [] }
+
+  await assert.rejects(processMeeting(dir, settings, MODELS_DIR, () => {}, 'clean'), /HTTP 400: bad request/)
+  assert.deepEqual(completedSteps(dir), ['transcribe'])
+
+  failOnBlock = ''
+  await processMeeting(dir, settings, MODELS_DIR, () => {}, 'clean')
+
+  assert.deepEqual(reviewed, ['a', 'b', 'c'])
+  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), 'A\nB\nC')
+  assert.equal(fs.existsSync(path.join(dir, FILES.cleanProgress)), false)
+  server.close()
+})
+
+test('blocks reviewed for an older transcription are not reused', async () => {
+  const reviewed = []
+  const server = await fakeApi(async (req, res) => {
+    const { messages } = JSON.parse(await readBody(req))
+    reviewed.push(messages[1].content)
+    res.end(JSON.stringify({ choices: [{ message: { content: 'novo' } }] }))
+  })
+  const dir = tmp()
+  fs.writeFileSync(path.join(dir, FILES.rawTranscript), '[00:01] bom dia')
+  fs.writeFileSync(path.join(dir, FILES.cleanProgress), JSON.stringify({ source: 'outra transcrição', blocks: ['antigo'] }))
+  const settings = { llm: { provider: 'custom', baseURL: server.url, model: 'm' }, llmFallbacks: [] }
+
+  await processMeeting(dir, settings, MODELS_DIR, () => {}, 'clean')
+
+  assert.equal(reviewed[0], '[00:01] bom dia')
+  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), 'novo')
+  server.close()
 })
 
 test('the time limit setting becomes the request timeout, and Ilimitado sets none', () => {
