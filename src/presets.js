@@ -1,4 +1,5 @@
 import { hasMessage, isContentLanguage, t } from './i18n.js'
+import { DEFAULT_LOCAL_MODEL } from './local-models.js'
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
 const GROQ_URL = 'https://api.groq.com/openai/v1'
@@ -6,7 +7,7 @@ const OPENAI_URL = 'https://api.openai.com/v1'
 
 // mode 'transcriptions' = OpenAI-style /audio/transcriptions; 'chat-audio' = audio sent to /chat/completions.
 export const TRANSCRIPTION_PRESETS = {
-  local: { label: 'Local: NVIDIA Parakeet v3 (grátis, offline)' },
+  local: { label: 'Local', localModel: DEFAULT_LOCAL_MODEL },
   groq: { label: 'Groq: Whisper', baseURL: GROQ_URL, model: 'whisper-large-v3-turbo', mode: 'transcriptions' },
   gemini: { label: 'Google Gemini', baseURL: GEMINI_URL, model: 'gemini-3.8-flash', mode: 'chat-audio' },
   openai: { label: 'OpenAI', baseURL: OPENAI_URL, model: 'gpt-4o-mini-transcribe', mode: 'transcriptions' },
@@ -38,6 +39,7 @@ export const llmFromPreset = (provider) => withTimeout(fromPreset(LLM_PRESETS, p
 
 export const DEFAULT_SETTINGS = {
   transcription: fromPreset(TRANSCRIPTION_PRESETS, 'local'),
+  transcriptionProfiles: {},
   llm: llmFromPreset('gemini'),
   llmFallbacks: [],
   llmProfiles: {},
@@ -45,13 +47,15 @@ export const DEFAULT_SETTINGS = {
 }
 
 // Settings saved before reserves existed have neither reserves nor a time limit.
-// llmProfiles keeps the last config of every AI provider, so switching away and back loses nothing.
+// llmProfiles and transcriptionProfiles keep the last config of every provider, so switching away and back loses nothing.
 export function withSettingsDefaults(saved) {
   const llm = withTimeout(saved.llm)
   const llmFallbacks = (saved.llmFallbacks ?? []).map(withTimeout)
   const llmProfiles = Object.fromEntries(Object.entries(saved.llmProfiles ?? {}).map(([provider, config]) => [provider, withTimeout(config)]))
   // Copies, not the same objects: saving encrypts each config's key once, and a shared object would be encrypted twice.
   for (const config of [llm, ...llmFallbacks]) llmProfiles[config.provider] = { ...config }
+  const transcriptionProfiles = { ...saved.transcriptionProfiles }
+  if (saved.transcription.provider) transcriptionProfiles[saved.transcription.provider] = { ...saved.transcription }
   const summaryLanguage = isContentLanguage(saved.summaryLanguage) ? saved.summaryLanguage : ''
-  return { ...saved, llm, llmFallbacks, llmProfiles, summaryLanguage }
+  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage }
 }

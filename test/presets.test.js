@@ -40,6 +40,19 @@ test('each provider keeps its last config, and the providers in use win over old
   assert.equal(settings.llmProfiles.anthropic.timeoutSeconds, '30')
 })
 
+test('each transcription provider keeps its last config too', () => {
+  const settings = withSettingsDefaults({
+    transcription: { provider: 'groq', apiKey: 'new' },
+    transcriptionProfiles: { groq: { provider: 'groq', apiKey: 'old' }, openai: { provider: 'openai', apiKey: 'o' } },
+    llm: { provider: 'gemini' },
+  })
+
+  assert.equal(settings.transcriptionProfiles.groq.apiKey, 'new')
+  assert.notEqual(settings.transcriptionProfiles.groq, settings.transcription)
+  assert.equal(settings.transcriptionProfiles.openai.apiKey, 'o')
+  assert.deepEqual(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' } }).transcriptionProfiles, {})
+})
+
 test('the summary language is kept only when it is one the app offers', () => {
   assert.equal(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' } }).summaryLanguage, '')
   assert.equal(withSettingsDefaults({ transcription: {}, llm: { provider: 'gemini' }, summaryLanguage: 'en' }).summaryLanguage, 'en')

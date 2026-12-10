@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, LLM_PRESETS, providerLabel, withSettingsDefaults } fr
 import { FILES, MEETING_ID, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists, testTranscription } from './pipeline.js'
 import { UI_LANGUAGE_PREFERENCES, getLocale, resolveUiLocale, setLocale, t } from './i18n.js'
 import { listModels, testLlm } from './llm.js'
+import { deleteLocalModel, downloadLocalModel, localModelStatus } from './models.js'
 import { releaseUpdate, shortcutLabel, toggleTask } from './notes.js'
 import { floatToInt16, repairWavHeader, wavHeader } from './wav.js'
 import { CLI_PARTS, cliTargets, installCommand, installSkill, removeCommand, removeSkill, wslSetupCommand } from './cli-install.js'
@@ -47,7 +48,7 @@ function meetingDir(id) {
 
 const meetingLibrary = createMeetingLibrary(notesDir, { hiddenIds: () => [recording?.id] })
 
-const configsWithKeys = (settings) => [settings.transcription, settings.llm, ...settings.llmFallbacks, ...Object.values(settings.llmProfiles)]
+const configsWithKeys = (settings) => [settings.transcription, ...Object.values(settings.transcriptionProfiles), settings.llm, ...settings.llmFallbacks, ...Object.values(settings.llmProfiles)]
 
 async function loadSettings() {
   const saved = JSON.parse(readIfExists(settingsFile()) ?? 'null')
@@ -376,6 +377,25 @@ ipcMain.handle('settings:get', loadSettings)
 ipcMain.handle('app:version', () => app.getVersion())
 ipcMain.handle('settings:save', (_event, settings) => saveSettings(settings))
 ipcMain.handle('llm:models', (_event, config) => listModels(config))
+
+const modelDownloads = new Map()
+
+ipcMain.handle('models:status', () => localModelStatus(modelsDir()))
+ipcMain.handle('models:download', async (event, id) => {
+  const controller = new AbortController()
+  modelDownloads.set(id, controller)
+  let reported = -1
+  const report = (percent) => {
+    if (percent !== reported) event.sender.send('models:progress', id, (reported = percent))
+  }
+  try {
+    await downloadLocalModel(modelsDir(), id, report, controller.signal)
+  } finally {
+    modelDownloads.delete(id)
+  }
+})
+ipcMain.on('models:cancel', (_event, id) => modelDownloads.get(id)?.abort())
+ipcMain.handle('models:delete', (_event, id) => deleteLocalModel(modelsDir(), id))
 ipcMain.handle('settings:test', (event, section, config, samples) => {
   if (section === 'llm') return testLlm(config)
   return testTranscription(config, modelsDir(), (status) => event.sender.send('settings:test-status', section, status), transcribeInWorker, samples)

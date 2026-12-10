@@ -1,4 +1,5 @@
 import { LLM_PRESETS, TRANSCRIPTION_PRESETS, fromPreset, llmFromPreset, providerLabel } from './presets.js'
+import { DEFAULT_LOCAL_MODEL, LOCAL_MODELS, acceptsLanguageHint, localModel, localModelId } from './local-models.js'
 import { STEPS, acceleratorFromKey, downloadProgressText, downloadSize, isDigitalSilence, parseSummary, parseTranscript, stepStates } from './notes.js'
 import { CONTENT_LANGUAGES, UI_LANGUAGES, getLocale, languageLabel, setLocale, t } from './i18n.js'
 import { translateStatic } from './i18n-dom.js'
@@ -17,8 +18,9 @@ const STEP_VIEWS = {
   error: { tone: 'error', text: (run) => run.error, action: () => t('step.retry') },
 }
 const form = $('#settings-form')
-const transcriptionGroup = $('[data-section=transcription]')
-const llmGroups = () => [...$('#llm-groups').children]
+const groupsOf = (section) => [...document.querySelectorAll(`.provider[data-section=${section}]`)]
+const groupOf = (section, provider) => $(`.provider[data-section=${section}][data-provider="${provider}"]`)
+const allGroups = () => [...groupsOf('transcription'), ...groupsOf('llm')]
 // Per meeting: { step, detail } while it runs, { step, error } after it fails.
 const runs = new Map()
 let meetings = []
@@ -34,7 +36,14 @@ let toggling = false
 let saveTimer
 let saveStateTimer
 let notice
-let llmProfiles = {}
+let activeTranscription
+let llmChain = []
+let pendingLlm
+let draggedLlm
+let testingGroup
+let localModels = {}
+let modelDownload
+let pickingLocalModel = false
 let settingsSummaryLanguage = ''
 let meetingSummaryLanguage = ''
 let comboCount = 0
@@ -601,19 +610,13 @@ function showView(view) {
   document.querySelectorAll('.nav').forEach((button) => button.classList.toggle('on', button.dataset.view === view))
 }
 
-function writeTranscriptionConfig(config) {
-  writeConfig(transcriptionGroup, config)
-  renderAudioLanguageAvailability()
-  loadModels(transcriptionGroup)
-}
-
 // Parakeet has no language option: it detects the language of each stretch of speech by itself.
 function renderAudioLanguageAvailability() {
-  const local = readConfig(transcriptionGroup).provider === 'local'
-  const language = transcriptionGroup.querySelector('[name=language]')
-  language.disabled = local
+  const fixed = activeTranscription === 'local' && !acceptsLanguageHint(activeLocalModel())
+  const language = $('#audio-language')
+  language.disabled = fixed
   syncCombobox(language)
-  $('#audio-language-hint').textContent = t(local ? 'audioLanguage.localHint' : 'audioLanguage.hint')
+  $('#audio-language-hint').textContent = t(fixed ? 'audioLanguage.localHint' : 'audioLanguage.hint')
 }
 
 function writeConfig(group, config) {
@@ -626,15 +629,6 @@ function readConfig(group) {
   return Object.fromEntries([...group.querySelectorAll('[name]')].map((input) => [input.name, input.value.trim()]))
 }
 
-const providerOptions = (presets) => Object.keys(presets).map((value) => new Option(providerLabel(presets, value), value))
-
-function renderProviderOptions() {
-  for (const select of form.querySelectorAll('select[name=provider]')) {
-    const presets = select.closest('[data-section]').dataset.section === 'llm' ? LLM_PRESETS : TRANSCRIPTION_PRESETS
-    for (const option of select.options) option.text = providerLabel(presets, option.value)
-  }
-}
-
 const sortedLanguageOptions = () => CONTENT_LANGUAGES.map((code) => new Option(languageLabel(code), code)).sort((a, b) => a.text.localeCompare(b.text, getLocale()))
 const summaryLanguageName = (code) => (code ? languageLabel(code) : t('summaryLanguage.auto'))
 
@@ -645,7 +639,7 @@ function fillSelect(select, options, value) {
 }
 
 function renderLanguageOptions() {
-  const audioLanguage = transcriptionGroup.querySelector('[name=language]')
+  const audioLanguage = $('#audio-language')
   fillSelect(audioLanguage, [new Option(t('audioLanguage.auto'), ''), ...sortedLanguageOptions()], audioLanguage.value)
   fillSelect($('#summary-language'), [new Option(t('summaryLanguage.auto'), ''), ...sortedLanguageOptions()], settingsSummaryLanguage)
   fillSelect($('#ui-language'), [new Option(t('uiLanguage.system'), 'system'), ...Object.entries(UI_LANGUAGES).map(([locale, name]) => new Option(name, locale))], uiLanguagePreference)
@@ -672,45 +666,348 @@ async function changeMeetingSummaryLanguage() {
   if (doneSteps.includes('clean') && !isProcessing(id)) processMeeting(id, 'summarize')
 }
 
-function renderLlmGroups(configs) {
-  $('#llm-groups').replaceChildren(...configs.map(llmGroup))
+const ICON_PATHS = {
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"></path>',
+  ok: '<circle cx="12" cy="12" r="9"></circle><path d="m8 12.5 2.8 2.8L16 9.5"></path>',
+  alert: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7.5V13M12 16.5h.01"></path>',
+  key: '<circle cx="8" cy="15" r="4"></circle><path d="m11 12 9-9M16 7l3 3"></path>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4 19h16"></path>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"></path>',
+  x: '<path d="M6 6l12 12M18 6 6 18"></path>',
+  box: '<path d="M12 3 4 7v10l8 4 8-4V7l-8-4ZM4 7l8 4 8-4M12 11v10"></path>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" fill="currentColor" stroke="none"></path>',
+  target: '<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle>',
 }
+const icon = (name, size = 16) =>
+  `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>`
+const iconButton = (name, label, onclick) => el('button', { type: 'button', className: 'icon-btn', ariaLabel: label, title: label, innerHTML: icon(name), onclick })
 
-function llmGroup(config, index) {
-  const group = $('#llm-template').content.firstElementChild.cloneNode(true)
-  nameLlmGroup(group, index)
-  group.querySelector('[data-action=remove]').hidden = !index
-  const select = group.querySelector('[name=provider]')
-  select.append(...providerOptions(LLM_PRESETS))
+const PROVIDER_MARKS = {
+  local: [icon('monitor'), '#5f9a00'],
+  groq: ['GQ', '#e2492f'],
+  gemini: ['G', '#3b78e7'],
+  openai: ['OA', '#10a37f'],
+  anthropic: ['AN', '#c96442'],
+  ollama: ['OL', '#3a3c42'],
+  custom: ['+', '#5b606a'],
+  'anthropic-compatible': ['+', '#7a5a4a'],
+}
+const ON_DEVICE_PROVIDERS = new Set(['local', 'ollama'])
+const COMPATIBLE_PROVIDERS = new Set(['custom', 'anthropic-compatible'])
+// The rows a provider rarely needs stay behind its advanced button.
+const ADVANCED_ROWS = {
+  transcription: (provider) => (provider === 'custom' ? [] : ['.model-row', '.url-row']),
+  llm: (provider) => [...(COMPATIBLE_PROVIDERS.has(provider) ? [] : ['.url-row']), ...(provider === 'ollama' ? ['.key-row'] : []), '.timeout-row'],
+}
+const UNUSED_PARTS = {
+  transcription: (provider) => ['.timeout-row', '.grip', '.pos', '.switch', ...(provider === 'local' ? [] : ['.local-models', '[name=localModel]'])],
+  llm: () => ['.radio', '.local-models', '[name=mode]', '[name=localModel]'],
+}
+const STATUS_VIEWS = {
+  ok: { icon: 'ok', tone: 'ok', label: 'providerStatus.connected' },
+  ready: { icon: 'ok', tone: 'ok', label: 'state.ready' },
+  checking: { tone: 'loading', label: 'providerStatus.checking' },
+  downloading: { tone: 'loading', label: 'providerStatus.downloading' },
+  needsKey: { icon: 'key', tone: '', label: 'providerStatus.needsKey', notice: 'notice.needsKey' },
+  invalid: { icon: 'alert', tone: 'error', label: 'providerStatus.invalidKey', notice: 'notice.invalidKey' },
+  setup: { icon: 'alert', tone: '', label: 'providerStatus.needsSetup', notice: 'notice.needsSetup' },
+  unreachable: { icon: 'alert', tone: '', label: 'providerStatus.unreachable', notice: 'notice.unreachable' },
+  download: { icon: 'download', tone: 'warn', label: 'providerStatus.needsDownload', notice: 'notice.needsDownload' },
+  unknown: { tone: '', label: '' },
+}
+const MISSING_FIELDS = { needsKey: ['apiKey'], invalid: ['apiKey'], setup: ['baseURL', 'model'] }
+
+function providerGroup(section, provider, config) {
+  const group = $('#provider-template').content.firstElementChild.cloneNode(true)
+  group.dataset.section = section
+  group.dataset.provider = provider
+  const [mark, color] = PROVIDER_MARKS[provider]
+  const logo = group.querySelector('.logo')
+  logo.innerHTML = mark
+  logo.style.background = color
+  group.querySelector('.provider-place').innerHTML = icon(ON_DEVICE_PROVIDERS.has(provider) ? 'monitor' : 'cloud', 14)
+  for (const selector of UNUSED_PARTS[section](provider)) group.querySelector(selector).remove()
+  const advanced = provider === 'local' ? [] : ADVANCED_ROWS[section](provider)
+  for (const selector of advanced) group.querySelector(selector).classList.add('advanced')
+  group.querySelector('[data-action=advanced]').hidden = !advanced.length
+  const main = group.querySelector('.provider-main')
+  if (section === 'transcription') main.setAttribute('role', 'radio')
+  else main.setAttribute('aria-expanded', 'false')
+  renderProviderRow(group)
   upgradeSelects(group)
-  writeLlmConfig(group, config)
+  writeConfig(group, config)
   return group
 }
 
-function writeLlmConfig(group, config) {
-  writeConfig(group, config)
-  group.dataset.provider = config.provider
-  renderConfiguredProviders(group)
-  loadModels(group)
+function renderProviderRow(group) {
+  const { section, provider } = group.dataset
+  group.ariaLabel = providerLabel(PRESETS[section], provider)
+  group.querySelector('.provider-name b').textContent = group.ariaLabel
+  group.querySelector('.provider-place').title = t(ON_DEVICE_PROVIDERS.has(provider) ? 'place.local' : 'place.cloud')
+  renderStatus(group)
 }
 
-function switchLlmProvider(group, provider) {
-  llmProfiles[group.dataset.provider] = { ...readConfig(group), provider: group.dataset.provider }
-  writeLlmConfig(group, llmProfiles[provider] ?? llmFromPreset(provider))
+function buildProviderGroups(settings) {
+  for (const provider of Object.keys(TRANSCRIPTION_PRESETS)) {
+    const saved = provider === settings.transcription.provider ? settings.transcription : settings.transcriptionProfiles?.[provider]
+    $('#transcription-list').append(providerGroup('transcription', provider, { ...fromPreset(TRANSCRIPTION_PRESETS, provider), ...saved }))
+  }
+  const inUse = Object.fromEntries([settings.llm, ...settings.llmFallbacks].map((config) => [config.provider, config]))
+  for (const provider of Object.keys(LLM_PRESETS)) {
+    $('#llm-list').append(providerGroup('llm', provider, inUse[provider] ?? settings.llmProfiles[provider] ?? llmFromPreset(provider)))
+  }
+  activeTranscription = TRANSCRIPTION_PRESETS[settings.transcription.provider] ? settings.transcription.provider : 'local'
+  // Settings saved by older versions could repeat a provider or name one that no longer exists.
+  llmChain = [...new Set(Object.keys(inUse).filter((provider) => LLM_PRESETS[provider]))]
+  if (!llmChain.length) llmChain = [Object.keys(LLM_PRESETS)[0]]
 }
 
-const CONFIG_FIELDS = ['apiKey', 'baseURL', 'model', 'timeoutSeconds']
-// Picking a provider saves its untouched preset, which must not count as configured until a field changes.
-function isConfigured(config) {
-  if (!config) return false
-  const preset = llmFromPreset(config.provider)
-  return CONFIG_FIELDS.some((field) => (config[field] ?? '') !== (preset[field] ?? ''))
+function renderStatus(group) {
+  const view = STATUS_VIEWS[group.dataset.status] ?? STATUS_VIEWS.unknown
+  const slot = group.querySelector('.provider-status')
+  slot.className = `provider-status ${view.tone}`
+  slot.innerHTML = view.icon ? icon(view.icon) : ''
+  slot.title = view.label ? t(view.label) : ''
 }
 
-function renderConfiguredProviders(group) {
-  const select = group.querySelector('[name=provider]')
-  for (const option of select.options) option.dataset.configured = isConfigured(llmProfiles[option.value])
-  syncCombobox(select)
+function setStatus(group, status) {
+  group.dataset.status = status
+  renderStatus(group)
+  const connected = status === 'ok' || status === 'unknown'
+  if (connected && group.dataset.section === 'llm' && pendingLlm === group.dataset.provider) return activateLlm(pendingLlm)
+  renderAttention()
+}
+
+const primaryGroup = (section) => groupOf(section, section === 'llm' ? llmChain[0] : activeTranscription)
+
+// The notice and the dot in the menu only speak for the provider that will actually run.
+function renderAttention() {
+  for (const section of Object.keys(PRESETS)) {
+    const group = primaryGroup(section)
+    const key = STATUS_VIEWS[group.dataset.status]?.notice
+    const notice = $(`#${section}-notice`)
+    notice.hidden = !key
+    notice.querySelector('span').textContent = key ? t(key, { provider: group.ariaLabel }) : ''
+    $(`.subnav-item[data-page=${section}] .need`).hidden = !key
+  }
+}
+
+function showSettingsPage(page) {
+  for (const section of form.querySelectorAll('section[data-page]')) section.hidden = section.dataset.page !== page
+  for (const item of document.querySelectorAll('.subnav-item')) {
+    const current = item.dataset.page === page
+    item.classList.toggle('on', current)
+    item.setAttribute('aria-current', current ? 'page' : 'false')
+  }
+  form.scrollTop = 0
+}
+
+function renderTranscriptionList() {
+  for (const group of groupsOf('transcription')) {
+    const active = group.dataset.provider === activeTranscription
+    group.classList.toggle('on', active)
+    group.querySelector('.provider-main').setAttribute('aria-checked', active)
+    group.querySelector('.provider-body').hidden = !active
+  }
+  renderLocalModels()
+  renderAudioLanguageAvailability()
+}
+
+function selectTranscription(provider) {
+  if (provider === activeTranscription) return
+  activeTranscription = provider
+  pickingLocalModel = false
+  renderTranscriptionList()
+  saveSoon()
+}
+
+const localGroup = () => groupOf('transcription', 'local')
+const activeLocalModel = () => localModelId(localGroup().querySelector('[name=localModel]').value)
+
+function localStatus() {
+  if (modelDownload) return 'downloading'
+  return localModels[activeLocalModel()] ? 'ready' : 'download'
+}
+
+function modelSizeText(bytes) {
+  if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`
+  return `${(bytes / 1e9).toLocaleString(getLocale(), { maximumFractionDigits: 1 })} GB`
+}
+
+// With a model ready the list folds into one row, so the choice only takes space while it is being made.
+function renderLocalModels() {
+  const current = activeLocalModel()
+  const folded = localModels[current] && !pickingLocalModel && !modelDownload
+  const rows = folded ? [currentLocalModelRow(current)] : [el('div', { className: 'list-label', textContent: t('local.models') }), ...Object.keys(LOCAL_MODELS).map(localModelRow)]
+  const group = localGroup()
+  group.querySelector('.local-models').replaceChildren(...rows)
+  group.querySelector('.provider-name small').textContent = localModels[current] ? LOCAL_MODELS[current].name : t('local.free')
+  setStatus(group, localStatus())
+}
+
+function currentLocalModelRow(id) {
+  const model = LOCAL_MODELS[id]
+  const label = el('span', {}, t('field.model'), el('small', { textContent: `${model.name} · ${modelSizeText(model.bytes)}` }))
+  const change = el('button', { type: 'button', className: 'test-btn', textContent: t('local.change'), onclick: showLocalModels })
+  return el('div', { className: 'setting', innerHTML: icon('box') }, label, change)
+}
+
+function showLocalModels() {
+  pickingLocalModel = true
+  renderLocalModels()
+}
+
+function ratingDots(iconName, value, label) {
+  const dots = [1, 2, 3].map((level) => el('i', { className: level <= value ? 'on' : '' }))
+  return el('span', { className: 'rating', title: label, innerHTML: icon(iconName, 11) }, ...dots)
+}
+
+function localModelRow(id) {
+  const model = LOCAL_MODELS[id]
+  const current = id === activeLocalModel()
+  const tag = id === DEFAULT_LOCAL_MODEL ? el('span', { className: 'tag', textContent: t('local.recommended') }) : undefined
+  const details = `${modelSizeText(model.bytes)} · ${t('local.languages', { n: model.languages })}`
+  const name = el('span', { className: 'provider-name' }, el('b', { textContent: model.name }, tag), el('small', { textContent: details }))
+  const pick = el('button', { type: 'button', className: 'model-pick', disabled: !localModels[id], onclick: () => useLocalModel(id) }, el('span', { className: 'radio' }), name)
+  pick.setAttribute('role', 'radio')
+  pick.setAttribute('aria-checked', current)
+  const ratings = el('span', { className: 'ratings' }, ratingDots('bolt', model.speed, t('rating.speed')), ratingDots('target', model.accuracy, t('rating.accuracy')))
+  return el('div', { className: 'local-model' }, pick, ratings, localModelAction(id, current))
+}
+
+function localModelAction(id, current) {
+  if (modelDownload?.id === id) return downloadProgress()
+  if (!localModels[id]) return downloadButton(id, current)
+  if (current) return undefined
+  return iconButton('trash', t('local.delete', { name: LOCAL_MODELS[id].name }), () => deleteModel(id))
+}
+
+function downloadButton(id, current) {
+  const button = el('button', { type: 'button', className: 'test-btn', disabled: Boolean(modelDownload), innerHTML: icon('download', 14), onclick: () => downloadModel(id) }, t('local.download'))
+  button.classList.toggle('primary-btn', current)
+  return button
+}
+
+function downloadProgress() {
+  const { id, percent } = modelDownload
+  const cancel = iconButton('x', t('local.cancelDownload'), () => cancelModelDownload(id))
+  return el('span', { className: 'model-progress' }, el('progress', { max: 100, value: percent }), el('span', { textContent: `${percent}%` }), cancel)
+}
+
+function useLocalModel(id) {
+  localGroup().querySelector('[name=localModel]').value = id
+  pickingLocalModel = false
+  renderTranscriptionList()
+  saveSoon()
+}
+
+async function downloadModel(id) {
+  const download = (modelDownload = { id, percent: 0 })
+  renderLocalModels()
+  try {
+    await api.downloadLocalModel(id)
+    localModels[id] = true
+  } catch (error) {
+    if (!download.cancelled) showSaveState(t('local.downloadFailed', { error: errorText(error) }), true)
+  }
+  modelDownload = undefined
+  if (localModels[id]) return useLocalModel(id)
+  renderTranscriptionList()
+}
+
+function cancelModelDownload(id) {
+  modelDownload.cancelled = true
+  api.cancelLocalModelDownload(id)
+}
+
+async function deleteModel(id) {
+  const model = LOCAL_MODELS[id]
+  if (!confirm(t('local.confirmDelete', { name: model.name, size: modelSizeText(model.bytes) }))) return
+  await api.deleteLocalModel(id)
+  localModels[id] = false
+  renderLocalModels()
+}
+
+function renderLlmList() {
+  const focused = document.activeElement
+  const inactive = Object.keys(LLM_PRESETS).filter((provider) => !llmChain.includes(provider))
+  const label = inactive.length ? [el('div', { className: 'list-label', textContent: t('llm.inactive') })] : []
+  $('#llm-list').replaceChildren(...llmChain.map((provider) => groupOf('llm', provider)), ...label, ...inactive.map((provider) => groupOf('llm', provider)))
+  llmChain.forEach((provider, position) => renderLlmRow(groupOf('llm', provider), position))
+  for (const provider of inactive) renderLlmRow(groupOf('llm', provider), -1)
+  if (focused?.isConnected) focused.focus()
+  renderAttention()
+}
+
+function llmRole(position) {
+  if (position === -1) return ''
+  return t(position === 0 ? 'llm.primary' : 'llm.fallbackRole')
+}
+
+function renderLlmRow(group, position) {
+  const active = position !== -1
+  const reorderable = active && llmChain.length > 1
+  group.classList.toggle('on', active)
+  group.querySelector('.grip').hidden = !reorderable
+  group.querySelector('.provider-head').draggable = reorderable
+  const badge = group.querySelector('.pos')
+  badge.hidden = !active
+  badge.textContent = position + 1
+  badge.classList.toggle('first', position === 0)
+  group.querySelector('.provider-name small').textContent = llmRole(position)
+  const toggle = group.querySelector('.switch')
+  toggle.checked = active
+  toggle.disabled = active && llmChain.length === 1
+  toggle.ariaLabel = t('llm.enable', { provider: group.ariaLabel })
+  toggle.title = toggle.disabled ? t('llm.keepOne') : ''
+}
+
+function llmChainChanged() {
+  renderLlmList()
+  saveSoon()
+}
+
+function activateLlm(provider) {
+  pendingLlm = undefined
+  llmChain.push(provider)
+  llmChainChanged()
+}
+
+// A provider missing its key opens for the user to fill it and joins the order once the key is accepted.
+function toggleLlm(group, toggle) {
+  const { provider, status } = group.dataset
+  if (!toggle.checked) {
+    llmChain = llmChain.filter((other) => other !== provider)
+    return llmChainChanged()
+  }
+  const missing = MISSING_FIELDS[status]
+  if (!missing) return activateLlm(provider)
+  toggle.checked = false
+  pendingLlm = provider
+  toggleLlmBody(group, true)
+  missing.map((name) => group.querySelector(`[name=${name}]`)).find((input) => !input.value || status === 'invalid')?.focus()
+}
+
+function toggleLlmBody(group, open = group.querySelector('.provider-body').hidden) {
+  for (const other of groupsOf('llm')) {
+    const shown = other === group && open
+    other.querySelector('.provider-body').hidden = !shown
+    other.querySelector('.provider-main').setAttribute('aria-expanded', shown)
+  }
+}
+
+function moveLlm(provider, position) {
+  const from = llmChain.indexOf(provider)
+  if (position < 0 || position >= llmChain.length || position === from) return
+  llmChain.splice(from, 1)
+  llmChain.splice(position, 0, provider)
+  llmChainChanged()
+}
+
+function toggleAdvanced(group, button) {
+  const shown = group.classList.toggle('show-advanced')
+  button.setAttribute('aria-pressed', shown)
 }
 
 const comboboxOf = (select) => combos.get(select)
@@ -727,8 +1024,6 @@ function upgradeSelects(root) {
 }
 
 const CHEVRON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></svg>'
-
-const configuredBadge = (option) => (option.dataset.configured === 'true' ? el('span', { className: 'combo-badge', textContent: t('combo.configured') }) : undefined)
 
 // Stands in for a hidden <select>, which keeps the value: picking an option sets it and fires the same input and change events.
 // Lists long enough to scan get a search field; short ones take the keys on the list itself.
@@ -761,11 +1056,10 @@ function combobox(select) {
     trigger.disabled = select.disabled
     const option = select.selectedOptions[0]
     if (!option) return
-    const badge = configuredBadge(option)
-    trigger.replaceChildren(...[el('span', { className: 'combo-name', textContent: option.text }), badge].filter(Boolean))
+    trigger.replaceChildren(el('span', { className: 'combo-name', textContent: option.text }))
     trigger.insertAdjacentHTML('beforeend', CHEVRON)
     trigger.lastElementChild.classList.add('combo-chevron')
-    trigger.setAttribute('aria-label', `${label}: ${option.text}${badge ? `, ${t('combo.configured')}` : ''}`)
+    trigger.setAttribute('aria-label', `${label}: ${option.text}`)
   }
 
   function renderList() {
@@ -778,7 +1072,6 @@ function combobox(select) {
           { id: optionId(option), className: index === active ? 'combo-option active' : 'combo-option', role: 'option' },
           el('span', { className: 'combo-check', textContent: '✓', ariaHidden: 'true' }),
           el('span', { className: 'combo-name', textContent: option.text }),
-          configuredBadge(option),
         )
         item.setAttribute('aria-selected', String(option.value === select.value))
         item.onmousedown = (event) => event.preventDefault()
@@ -864,7 +1157,6 @@ function combobox(select) {
 }
 
 const KEY_REQUIRED_PROVIDERS = new Set(['gemini', 'anthropic', 'openai', 'groq'])
-const COMPATIBLE_PROVIDERS = new Set(['custom', 'anthropic-compatible'])
 const INVALID_KEY_ERROR = /^HTTP (400|401|403)\b/
 const NO_MODELS_ENDPOINT_ERROR = /^HTTP (404|405|501)\b/
 const modelsKeyOf = (group) => {
@@ -919,12 +1211,17 @@ async function loadModels(group) {
   const input = group.querySelector('[name=model]')
   const { provider, baseURL, apiKey } = readConfig(group)
   showModelHint(hint, '')
-  if (provider === 'local' || !baseURL) return showModelField(group, 'input')
+  if (provider === 'local') return setStatus(group, localStatus())
+  if (!baseURL) {
+    showModelField(group, 'input')
+    return setStatus(group, 'setup')
+  }
   if (KEY_REQUIRED_PROVIDERS.has(provider) && !apiKey) {
     showModelField(group, 'input')
     showModelHint(hint, t('models.needsKey'))
-    return
+    return setStatus(group, 'needsKey')
   }
+  setStatus(group, 'checking')
   // The field on screen stays put while the list loads, so a slow API does not flash the text input before the picker.
   lockModelPicker(group)
   showModelHint(hint, t(provider === 'ollama' ? 'ollama.searching' : 'models.searching'), { loading: true })
@@ -939,12 +1236,12 @@ async function loadModels(group) {
   if (failure) {
     showModelField(group, 'input')
     showModelHint(hint, modelFailureHint(provider, baseURL, apiKey, failure))
-    return
+    return setStatus(group, failureStatus(group, failure))
   }
   if (!names.length) {
     showModelField(group, 'input')
     showModelHint(hint, emptyModelsHint(provider))
-    return
+    return setStatus(group, connectedStatus(group))
   }
   const current = readConfig(group)
   showModelHint(hint, countText(provider === 'ollama' ? 'ollama' : 'models', names.length))
@@ -954,22 +1251,24 @@ async function loadModels(group) {
   picker.value = current.model || names[0]
   input.value = picker.value
   showModelField(group, 'picker')
+  setStatus(group, 'ok')
 }
 
-function nameLlmGroup(group, index) {
-  const title = index ? t('llm.fallback', { n: index }) : t('llm.primary')
-  group.ariaLabel = title
-  group.querySelector('.llm-title').textContent = title
-  const removeButton = group.querySelector('[data-action=remove]')
-  removeButton.ariaLabel = t('llm.removeNamed', { name: title.toLowerCase() })
-  removeButton.title = removeButton.ariaLabel
-}
+// A provider that answers but has no model chosen still cannot run.
+const connectedStatus = (group, status = 'ok') => (readConfig(group).model ? status : 'setup')
 
-const shortLabel = (section, provider) => providerLabel(PRESETS[section], provider).split(' (')[0]
+function failureStatus(group, error) {
+  const reason = errorText(error)
+  if (INVALID_KEY_ERROR.test(reason)) return readConfig(group).apiKey ? 'invalid' : 'needsKey'
+  if (NO_MODELS_ENDPOINT_ERROR.test(reason)) return connectedStatus(group, 'unknown')
+  return 'unreachable'
+}
 
 function renderProviderLabels(settings) {
-  $('#asr-label').textContent = shortLabel('transcription', settings.transcription.provider)
-  $('#llm-label').textContent = shortLabel('llm', settings.llm.provider)
+  const { provider, localModel: model } = settings.transcription
+  const transcription = providerLabel(TRANSCRIPTION_PRESETS, provider)
+  $('#asr-label').textContent = provider === 'local' ? `${transcription}: ${localModel(model).name}` : transcription
+  $('#llm-label').textContent = providerLabel(LLM_PRESETS, settings.llm.provider)
 }
 
 const uiLanguage = await api.uiLanguage()
@@ -981,9 +1280,8 @@ if (api.platform === 'darwin') {
   $('#open-sound-settings').dataset.i18n = 'output.openMac'
 }
 translateStatic(document)
-translateStatic($('#llm-template').content)
+translateStatic($('#provider-template').content)
 
-transcriptionGroup.querySelector('[name=provider]').append(...providerOptions(TRANSCRIPTION_PRESETS))
 upgradeSelects(form)
 upgradeSelects($('#meeting'))
 
@@ -1002,23 +1300,20 @@ function applyUiLanguage(locale) {
   setLocale(locale)
   document.documentElement.lang = locale
   translateStatic(document)
-  translateStatic($('#llm-template').content)
-  renderProviderOptions()
+  translateStatic($('#provider-template').content)
+  allGroups().forEach(renderProviderRow)
   renderLanguageOptions()
-  renderAudioLanguageAvailability()
-  loadModels(transcriptionGroup)
-  llmGroups().forEach((group, index) => {
-    nameLlmGroup(group, index)
-    loadModels(group)
-  })
-  for (const button of form.querySelectorAll('[data-action=test].loading')) button.textContent = t('action.cancel')
+  renderTranscriptionList()
+  renderLlmList()
+  allGroups().forEach(loadModels)
+  for (const button of form.querySelectorAll('[data-action=test].loading')) testLabel(button).textContent = t('action.cancel')
   document.querySelectorAll('select').forEach(syncCombobox)
   renderShortcut(...shortcutView)
   renderUpdateResult()
   renderCli(cliStatus)
   if (backupStatus) renderBackup(backupStatus)
   if ($('#restore-dialog').open) renderRestoreDialog()
-  renderProviderLabels({ transcription: readConfig(transcriptionGroup), llm: readConfig(llmGroups()[0]) })
+  renderProviderLabels(readSettings())
   renderRecordState()
   renderList()
   if (selectedId) showMeeting(selectedId)
@@ -1026,10 +1321,23 @@ function applyUiLanguage(locale) {
 }
 
 form.addEventListener('submit', (event) => event.preventDefault())
+const profilesOf = (section) => Object.fromEntries(groupsOf(section).map((group) => [group.dataset.provider, readConfig(group)]))
+const transcriptionConfig = (group) => ({ ...readConfig(group), language: $('#audio-language').value })
+
+function readSettings() {
+  const [llm, ...llmFallbacks] = llmChain.map((provider) => readConfig(groupOf('llm', provider)))
+  return {
+    transcription: transcriptionConfig(groupOf('transcription', activeTranscription)),
+    transcriptionProfiles: profilesOf('transcription'),
+    llm,
+    llmFallbacks,
+    llmProfiles: profilesOf('llm'),
+    summaryLanguage: $('#summary-language').value,
+  }
+}
+
 async function saveForm() {
-  const [llm, ...llmFallbacks] = llmGroups().map(readConfig)
-  for (const config of [llm, ...llmFallbacks]) llmProfiles[config.provider] = config
-  const settings = { transcription: readConfig(transcriptionGroup), llm, llmFallbacks, llmProfiles, summaryLanguage: $('#summary-language').value }
+  const settings = readSettings()
   try {
     await api.saveSettings(settings)
   } catch (error) {
@@ -1039,7 +1347,6 @@ async function saveForm() {
   settingsSummaryLanguage = settings.summaryLanguage
   renderMeetingSummaryLanguage()
   renderProviderLabels(settings)
-  llmGroups().forEach(renderConfiguredProviders)
   showSaveState(t('save.done'))
 }
 
@@ -1068,9 +1375,11 @@ function saveSoon() {
 
 function showTestResult(group, text, state = '') {
   const result = group.querySelector('.test-result')
-  result.textContent = text ?? t(result.dataset.i18n)
+  result.textContent = text ?? ''
   result.className = `test-result ${state}`
 }
+
+const testLabel = (button) => button.querySelector('span')
 
 // shortcut: Cancelar only stops waiting; the request finishes in the background (at most 30 s for the AI), which is harmless.
 async function testGroup(group, button) {
@@ -1079,12 +1388,13 @@ async function testGroup(group, button) {
     if (group.testRun !== run) return
     group.testRun++
     button.classList.remove('loading')
-    button.textContent = t('action.test')
+    testLabel(button).textContent = t('action.test')
     showTestResult(group, text, state)
   }
   if (button.classList.contains('loading')) return finish(t('test.cancelled'))
   button.classList.add('loading')
-  button.textContent = t('action.cancel')
+  testLabel(button).textContent = t('action.cancel')
+  testingGroup = group
   showTestResult(group, t('test.running'))
   try {
     const recorded = group.dataset.section === 'transcription' ? await recordMicSample((left) => showTestResult(group, t('test.speak', { seconds: left })), () => group.testRun !== run) : undefined
@@ -1092,7 +1402,8 @@ async function testGroup(group, button) {
     if (recorded && isDigitalSilence(recorded.samples)) return finish(`✗ ${silentMicMessage(recorded.micLabel)}`, 'error')
     const samples = recorded?.samples
     showTestResult(group, t('test.running'))
-    const reply = await api.testSettings(group.dataset.section, readConfig(group), samples)
+    const config = group.dataset.section === 'transcription' ? transcriptionConfig(group) : readConfig(group)
+    const reply = await api.testSettings(group.dataset.section, config, samples)
     finish(t('test.ok', { reply }), 'ok')
   } catch (error) {
     finish(`✗ ${errorText(error)}`, 'error')
@@ -1111,53 +1422,90 @@ function toggleSecret(_group, button) {
   button.title = t(key)
 }
 
-// The LLM cards are cloned from a template, so their buttons are handled by one listener on the form.
+// The provider rows are cloned from a template, so their buttons are handled by one listener on the form.
 const GROUP_ACTIONS = {
   test: testGroup,
   reveal: toggleSecret,
-  remove: (group) => {
-    group.remove()
-    llmGroups().forEach(nameLlmGroup)
-    saveSoon()
-  },
+  advanced: toggleAdvanced,
+  open: (group) => (group.dataset.section === 'llm' ? toggleLlmBody(group) : selectTranscription(group.dataset.provider)),
 }
 
 form.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]')
-  if (!button) return
-  GROUP_ACTIONS[button.dataset.action](button.closest('[data-section]'), button)
+  const action = GROUP_ACTIONS[button?.dataset.action]
+  if (action) action(button.closest('.provider'), button)
 })
-api.onTestStatus((section, status) => {
-  const group = $(`[data-section=${section}]`)
-  if (group.querySelector('[data-action=test]').classList.contains('loading')) showTestResult(group, status)
+api.onTestStatus((_section, status) => {
+  if (testingGroup?.querySelector('[data-action=test]').classList.contains('loading')) showTestResult(testingGroup, status)
+})
+api.onLocalModelProgress((id, percent) => {
+  if (modelDownload?.id !== id) return
+  modelDownload.percent = percent
+  const progress = $('.model-progress')
+  if (!progress) return
+  progress.querySelector('progress').value = percent
+  progress.querySelector('span').textContent = `${percent}%`
 })
 
 form.addEventListener('input', (event) => {
-  const group = event.target.closest('[data-section]')
-  if (!group) return
-  if (event.target.name === 'provider' && group.dataset.section === 'llm') switchLlmProvider(group, event.target.value)
-  else if (event.target.name === 'provider') writeTranscriptionConfig({ ...fromPreset(TRANSCRIPTION_PRESETS, event.target.value), language: readConfig(group).language })
-  else if (event.target.name === 'apiKey' || event.target.name === 'baseURL') scheduleLoadModels(group)
+  const group = event.target.closest('.provider')
+  if (!group || event.target.classList.contains('switch')) return
+  if (event.target.name === 'apiKey' || event.target.name === 'baseURL') scheduleLoadModels(group)
+  if (event.target.name === 'model' && group.dataset.status === 'setup' && event.target.value.trim()) setStatus(group, 'unknown')
   showTestResult(group)
   saveSoon()
 })
 
 form.addEventListener('change', (event) => {
+  const group = event.target.closest('.provider')
+  if (!group) return
+  if (event.target.classList.contains('switch')) return toggleLlm(group, event.target)
   if (event.target.classList.contains('model-picker')) {
-    event.target.closest('[data-section]').querySelector('[name=model]').value = event.target.value
+    group.querySelector('[name=model]').value = event.target.value
     saveSoon()
     return
   }
-  if (event.target.name === 'apiKey' || event.target.name === 'baseURL') {
-    const group = event.target.closest('[data-section]')
-    if (group && modelsKeyOf(group) !== group.modelsKey) loadModels(group)
-  }
+  if ((event.target.name === 'apiKey' || event.target.name === 'baseURL') && modelsKeyOf(group) !== group.modelsKey) loadModels(group)
 })
 
-$('#add-llm').onclick = () => {
-  $('#llm-groups').append(llmGroup(llmFromPreset('groq'), llmGroups().length))
-  saveSoon()
-}
+const llmList = $('#llm-list')
+const activeLlmRow = (event) => event.target.closest('.provider.on')
+const clearDropTarget = () => llmList.querySelector('.drop-target')?.classList.remove('drop-target')
+
+llmList.addEventListener('dragstart', (event) => {
+  const group = event.target.closest('.provider')
+  draggedLlm = group.dataset.provider
+  group.classList.add('dragging')
+  event.dataTransfer.effectAllowed = 'move'
+})
+llmList.addEventListener('dragover', (event) => {
+  const target = activeLlmRow(event)
+  if (!draggedLlm || !target) return
+  event.preventDefault()
+  clearDropTarget()
+  target.classList.add('drop-target')
+})
+llmList.addEventListener('drop', (event) => {
+  const target = activeLlmRow(event)
+  if (!draggedLlm || !target) return
+  event.preventDefault()
+  moveLlm(draggedLlm, llmChain.indexOf(target.dataset.provider))
+})
+llmList.addEventListener('dragend', () => {
+  clearDropTarget()
+  llmList.querySelector('.dragging')?.classList.remove('dragging')
+  draggedLlm = undefined
+})
+llmList.addEventListener('keydown', (event) => {
+  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+  if (!step || !event.target.classList.contains('grip')) return
+  event.preventDefault()
+  const { provider } = event.target.closest('.provider').dataset
+  moveLlm(provider, llmChain.indexOf(provider) + step)
+})
+
+document.querySelectorAll('.subnav-item').forEach((item) => (item.onclick = () => showSettingsPage(item.dataset.page)))
+$('#audio-language').onchange = saveSoon
 $('#record').onclick = toggleRecording
 $('#update-install').onclick = () => api.installUpdate()
 
@@ -1764,11 +2112,14 @@ $('#summary-language').onchange = saveSoon
 $('#meeting-summary-language').onchange = changeMeetingSummaryLanguage
 
 const settings = await api.getSettings()
-llmProfiles = settings.llmProfiles
+localModels = await api.localModels()
 settingsSummaryLanguage = settings.summaryLanguage
+buildProviderGroups(settings)
 renderLanguageOptions()
-writeTranscriptionConfig(settings.transcription)
-renderLlmGroups([settings.llm, ...settings.llmFallbacks])
+fillSelect($('#audio-language'), [...$('#audio-language').options], settings.transcription.language ?? '')
+renderTranscriptionList()
+renderLlmList()
+allGroups().forEach(loadModels)
 renderProviderLabels(settings)
 renderRecordState()
 
