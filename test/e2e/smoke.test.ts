@@ -58,7 +58,8 @@ async function untilLogged(folder: string, text: string) {
 
 function collectErrors(window: Page, errors: string[]) {
   window.on('pageerror', (error) => errors.push(error.message))
-  window.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
+  // A resource that failed to load is only named in where the message came from.
+  window.on('console', (message) => message.type() === 'error' && errors.push([message.text(), message.location().url].filter(Boolean).join(' at ')))
 }
 
 before(async () => {
