@@ -183,6 +183,35 @@ test('an API key that cannot be decrypted comes back empty and the rest of the s
   assert.deepEqual(takeProblems(), [{ kind: 'unreadable-key', section: 'llm', provider: 'gemini' }])
 })
 
+test('saving while an API key cannot be read keeps the stored key, which works again once it can be read', async () => {
+  const unreadable = [LLM_KEY]
+  const { file, loadSettings, saveSettings } = storeInTempDir({ unreadable })
+  await saveSettings(settingsWithKeys())
+
+  const loaded = await loadSettings()
+  await saveSettings({ ...loaded, summaryLanguage: 'en' })
+
+  assert.ok(storedConfigs(file).some((config) => config.apiKey === toHex(LLM_KEY)))
+  unreadable.length = 0
+  const later = await loadSettings()
+  assert.equal(later.llm.apiKey, LLM_KEY)
+  assert.equal(later.summaryLanguage, 'en')
+})
+
+test('a key typed again replaces the one that could not be read', async () => {
+  const { file, loadSettings, saveSettings } = storeInTempDir({ unreadable: [LLM_KEY] })
+  await saveSettings(settingsWithKeys())
+
+  const loaded = await loadSettings()
+  await saveSettings({ ...loaded, llm: { ...loaded.llm, apiKey: 'sk-typed-again' }, llmProfiles: {} })
+  await saveSettings({ ...(await loadSettings()), llm: { ...loaded.llm, apiKey: '' }, llmProfiles: {} })
+
+  assert.equal(
+    storedConfigs(file).some((config) => config.apiKey === toHex(LLM_KEY)),
+    false,
+  )
+})
+
 test('an unreadable API key is reported once per run, not on every load', async () => {
   const { loadSettings, saveSettings, takeProblems } = storeInTempDir({ unreadable: [LLM_KEY, TRANSCRIPTION_KEY] })
   await saveSettings(settingsWithKeys())

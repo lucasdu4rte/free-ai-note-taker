@@ -1,4 +1,6 @@
 import { ipcMain } from 'electron'
+import { t } from '../../shared/i18n.ts'
+import { LOCAL_MODELS } from '../../shared/local-models.ts'
 import { listModels, testLlm } from '../processing/llm.ts'
 import { deleteLocalModel, downloadLocalModel, localModelStatus } from '../processing/models.ts'
 import { testTranscription } from '../processing/pipeline.ts'
@@ -26,6 +28,7 @@ export function registerSettingsIpc({ loadSettings, saveSettings, takeProblems }
 
   ipcMain.handle('models:status', () => localModelStatus(modelsDir()))
   ipcMain.handle('models:download', async (event, id: string) => {
+    if (!Object.hasOwn(LOCAL_MODELS, id)) throw new Error(t('error.unknownModel', { id: String(id).slice(0, 40) }))
     const controller = new AbortController()
     modelDownloads.set(id, controller)
     let reported = -1

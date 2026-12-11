@@ -5,6 +5,10 @@
 // was summarized or cut short.
 export const MIN_KEPT_TEXT_RATIO = 0.5
 
+// Taking out a line that is only a filler ("é...", "uhum") or joining a line to the one before is honest cleanup, and
+// refusing it would leave whole blocks unrevised. One line in five is far more than that needs.
+export const MIN_KEPT_LINES_RATIO = 0.8
+
 const TIME_MARK = /^\[\d+(?::\d{2}){1,2}\]/
 
 const linesOf = (block: string) =>
@@ -17,9 +21,29 @@ const timeMarks = (block: string) => linesOf(block).flatMap((line) => line.match
 
 const spokenChars = (block: string) => linesOf(block).reduce((total, line) => total + line.replace(TIME_MARK, '').trim().length, 0)
 
-// The marks are compared line by line: the transcript view reads one mark at the start of each line, so a review
-// that joins two lines, drops one or answers with a comment has lost a mark even when the words are all there.
+const unmarkedLines = (block: string) => linesOf(block).filter((line) => !TIME_MARK.test(line)).length
+
+function keepsOrderOf(rawMarks: string[], reviewedMarks: string[]) {
+  let next = 0
+  for (const mark of reviewedMarks) {
+    next = rawMarks.indexOf(mark, next) + 1
+    if (!next) return false
+  }
+  return true
+}
+
+// A block cut short loses its last lines, so the last mark has to be there; a comment in place of the transcript, or
+// before it, shows up as a line without a mark; a mark the raw block does not have was made up.
+function keepsTheMarks(rawBlock: string, reviewedBlock: string) {
+  const rawMarks = timeMarks(rawBlock)
+  const reviewedMarks = timeMarks(reviewedBlock)
+  if (unmarkedLines(reviewedBlock) > unmarkedLines(rawBlock)) return false
+  if (reviewedMarks.at(0) !== rawMarks.at(0) || reviewedMarks.at(-1) !== rawMarks.at(-1)) return false
+  if (reviewedMarks.length < rawMarks.length * MIN_KEPT_LINES_RATIO) return false
+  return keepsOrderOf(rawMarks, reviewedMarks)
+}
+
 export function isAcceptableReview(rawBlock: string, reviewedBlock: string) {
-  if (timeMarks(reviewedBlock).join() !== timeMarks(rawBlock).join()) return false
+  if (!keepsTheMarks(rawBlock, reviewedBlock)) return false
   return spokenChars(reviewedBlock) >= spokenChars(rawBlock) * MIN_KEPT_TEXT_RATIO
 }

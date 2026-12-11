@@ -1,4 +1,6 @@
 import { reportUncaughtErrors } from '../error-reports.ts'
+import { t } from '../../shared/i18n.ts'
+import { showAppNotice } from './app-notices.ts'
 import { initBackup, loadBackupStatus } from './backup/backup.ts'
 import { initCli, loadCli } from './cli.ts'
 import { initComboboxes } from './combobox.ts'
@@ -9,7 +11,6 @@ import { initNavigation } from './navigation.ts'
 import { initPreferences, loadPreferences } from './preferences.ts'
 import { initAudioDevices, refreshAudioDevices } from './recording/devices.ts'
 import { initRecording } from './recording/record-button.ts'
-import { showSaveState } from './save-state.ts'
 import { loadSettingsProblems } from './settings/problems.ts'
 import { initSettings, loadSettings } from './settings/settings.ts'
 import { initShortcut, loadShortcut } from './shortcut.ts'
@@ -54,7 +55,7 @@ async function attempt(what: string, run: () => unknown) {
     await run()
   } catch (error) {
     console.error(`Could not ${what}:`, error)
-    showSaveState(`✗ ${error instanceof Error ? errorText(error) : String(error)}`, true)
+    showAppNotice(t('startup.partFailed', { detail: error instanceof Error ? errorText(error) : String(error) }))
   }
 }
 

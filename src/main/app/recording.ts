@@ -4,6 +4,7 @@ import path from 'node:path'
 import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
 import { FILES } from '../meetings/meeting-files.ts'
 import { audioSeconds } from '../meetings/meeting-library.ts'
+import { clearProcessingMark, markProcessing } from '../meetings/processing-mark.ts'
 import { floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
 import { log } from './log.ts'
 import { hideOverlay, isOverlayCollapsed, overlayWindow, showOverlay } from './overlay.ts'
@@ -67,6 +68,8 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     try {
       fd = fs.openSync(path.join(dir, FILES.audio), 'w')
       fs.writeSync(fd, wavHeader(0))
+      // If the app closes or crashes before the recording is stopped, the next start finds the mark and processes what was recorded.
+      markProcessing(dir)
       recording = { id, fd, protection: protectRecording(askWindowToStop), writeFailed: false }
       log.info(`recording ${id} started`)
       onRecordingChanged()
@@ -107,11 +110,13 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
   })
 
   ipcMain.handle('recording:stop', () => {
-    const { id, fd, protection } = recording!
+    if (!recording) return null
+    const { id, fd, protection } = recording
     recording = null
     protection.end()
     onRecordingChanged()
     fs.closeSync(fd)
+    clearProcessingMark(meetingDir(id))
     const audio = path.join(meetingDir(id), FILES.audio)
     repairWavHeader(audio)
     hideOverlay()

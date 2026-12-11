@@ -292,7 +292,7 @@ test('still lists the meetings and readies Record when one area of the window ca
     assert.match((await window.locator('#app-version').textContent()) ?? '', /\d+\.\d+\.\d+/)
     assert.notEqual(await window.locator('#shortcut-setting').textContent(), '')
     assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
-    assert.match((await window.locator('#save-state').textContent()) ?? '', /^✗ /)
+    assert.equal(await window.locator('#app-notices .notice').count(), 1)
     assert.equal(startupErrors.length, 1)
     assert.match(startupErrors.join(), /^Could not load the preferences:/)
   })

@@ -88,15 +88,27 @@ export function createSettingsStore({ file, encrypt, decrypt, now = () => new Da
     }
   }
 
+  // A key that could not be decrypted is written back as it was stored: the refusal may be temporary (a keychain
+  // prompt the user dismissed), and saving an empty key in its place would erase a key that still works.
+  const unreadableKeys = new Map<string, string>()
+  const slotOf = ({ section, config }: ConfigWithKey) => `${section}:${config.provider}`
+
   // A key encrypted by another computer or another system account cannot be decrypted here.
-  async function readableKey({ section, config }: ConfigWithKey) {
+  async function readableKey(keyed: ConfigWithKey) {
+    const { section, config } = keyed
     if (!config.apiKey) return ''
     try {
       return await decrypt(config.apiKey)
     } catch {
+      unreadableKeys.set(slotOf(keyed), config.apiKey)
       noteProblem({ kind: 'unreadable-key', section, provider: config.provider })
       return ''
     }
+  }
+
+  async function storedKey(keyed: ConfigWithKey) {
+    if (keyed.config.apiKey) return encrypt(keyed.config.apiKey)
+    return unreadableKeys.get(slotOf(keyed)) ?? ''
   }
 
   async function loadSettings() {
@@ -108,9 +120,10 @@ export function createSettingsStore({ file, encrypt, decrypt, now = () => new Da
 
   async function saveSettings(settings: Settings) {
     const stored = withSettingsDefaults(structuredClone(settings))
-    for (const { config } of configsWithKeys(stored)) {
-      config.apiKey = config.apiKey ? await encrypt(config.apiKey) : ''
-    }
+    const keyed = configsWithKeys(stored)
+    const typedAgain = keyed.filter(({ config }) => config.apiKey).map(slotOf)
+    for (const entry of keyed) entry.config.apiKey = await storedKey(entry)
+    for (const slot of typedAgain) unreadableKeys.delete(slot)
     fs.mkdirSync(path.dirname(file()), { recursive: true })
     writeAtomically(file(), JSON.stringify(stored, null, 2))
   }

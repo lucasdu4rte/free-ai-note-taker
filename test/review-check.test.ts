@@ -36,20 +36,31 @@ test('a review that keeps every time mark and trims only filler is accepted', ()
   assert.equal(isAcceptableReview(RAW, RAW), true)
 })
 
-test('a review that drops, rewrites, reorders or adds a time mark is refused', () => {
+test('a review that loses its last lines, or rewrites, reorders or adds a time mark is refused', () => {
   const [first, second, third] = REVIEWED.split('\n')
 
   assert.equal(isAcceptableReview(RAW, [first, second].join('\n')), false)
+  assert.equal(isAcceptableReview(RAW, [second, third].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, [first, second, third.replace('[1:02:30]', '[62:30]')].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, [second, first, third].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, [first, second, third, '[1:02:40] Obrigado a todos.'].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, REVIEWED.replaceAll(/\[([\d:]+)\]/g, '$1 -')), false)
 })
 
-test('a review that joins two lines into one is refused, even with both marks in the text', () => {
+test('a review may drop a filler line or join a line to the one before it, but not one line in three', () => {
+  const raw = Array.from({ length: 10 }, (_, i) => line(i, i === 4 ? 'é... uhum' : 'o orçamento do trimestre foi aprovado ontem')).join('\n')
+  const reviewed = raw.replaceAll('o orçamento', 'O orçamento').split('\n')
+  const without = (...dropped: number[]) => reviewed.filter((_, i) => !dropped.includes(i)).join('\n')
   const [first, second, third] = REVIEWED.split('\n')
 
+  assert.equal(isAcceptableReview(raw, without(4)), true)
+  assert.equal(isAcceptableReview(raw, without(4, 6)), true)
+  assert.equal(isAcceptableReview(raw, without(2, 4, 6)), false)
   assert.equal(isAcceptableReview(RAW, [`${first} ${second}`, third].join('\n')), false)
+})
+
+test('a comment before the reviewed transcript is refused', () => {
+  assert.equal(isAcceptableReview(RAW, `Claro! Segue o texto corrigido:\n${REVIEWED}`), false)
 })
 
 test('a comment in place of the transcript is refused', () => {
