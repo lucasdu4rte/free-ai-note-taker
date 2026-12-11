@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { activityHeader, isActivityChunk } from '../../shared/activity-track.ts'
 import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
+import { freeMeetingId } from '../import/import-naming.ts'
 import { FILES } from '../meetings/meeting-files.ts'
 import { audioSeconds } from '../meetings/meeting-library.ts'
 import { clearProcessingMark, markProcessing } from '../meetings/processing-mark.ts'
@@ -64,7 +65,8 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
 
   ipcMain.handle('recording:start', async () => {
     await assertRoomToRecord()
-    const id = new Date().toLocaleString('sv').replaceAll(':', '-')
+    // A meeting imported or recorded in this same second keeps its folder.
+    const id = freeMeetingId(new Date(), (taken) => fs.existsSync(meetingDir(taken)))
     const dir = meetingDir(id)
     fs.mkdirSync(dir, { recursive: true })
     const openFiles: number[] = []
