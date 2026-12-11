@@ -1,0 +1,35 @@
+import { $, api } from '../dom.ts'
+import { showView } from '../navigation.ts'
+import { state } from '../state.ts'
+import { initMeetingContent } from './content.ts'
+import { initMeetingDetail, showMeeting, toggleLock } from './detail.ts'
+import { initMeetingList, refreshList } from './list.ts'
+import { initProcessing, processMeeting } from './processing.ts'
+import { initMeetingSummaryLanguage } from './summary-language.ts'
+
+export function initMeetings() {
+  initMeetingList({ openMeeting: showMeeting })
+  initProcessing({ reopenMeeting: showMeeting })
+  initMeetingContent()
+  initMeetingSummaryLanguage()
+  initMeetingDetail()
+  api.onMeetingMenuAction(async (id, action) => {
+    if (action === 'toggle-lock') return toggleLock(id)
+    await showMeeting(id)
+    if (action === 'delete') return $('#delete').click()
+    $('#title').focus()
+    getSelection()!.selectAllChildren($('#title'))
+  })
+}
+
+export async function loadMeetings() {
+  await refreshList()
+  if (state.meetings.length) await showMeeting(state.meetings[0].id)
+}
+
+export async function processRecordedMeeting(id: string) {
+  showView('meetings')
+  await refreshList()
+  await showMeeting(id)
+  processMeeting(id, 'transcribe')
+}

@@ -1,0 +1,57 @@
+import { app, BrowserWindow, nativeTheme } from 'electron'
+import { mainWindowPage, preload } from './paths.ts'
+
+let win: BrowserWindow | null = null
+let quitting = false
+
+export function mainWindow() {
+  if (!win) throw new Error('The main window has not been created yet')
+  return win
+}
+
+export function createMainWindow({ keepsRunningOnClose }: { keepsRunningOnClose: () => boolean }) {
+  const window = new BrowserWindow({
+    width: 1120,
+    height: 720,
+    minWidth: 860,
+    minHeight: 560,
+    title: 'Free AI Note Taker',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141518' : '#FFFFFF',
+    webPreferences: { preload },
+  })
+  win = window
+  window.removeMenu()
+  window.loadFile(mainWindowPage)
+  // The window records the audio, so it is hidden instead of closed: a recording keeps going and the shortcut still works.
+  window.on('close', (event) => {
+    if (quitting || !keepsRunningOnClose()) return
+    event.preventDefault()
+    window.hide()
+  })
+  // The overlay is a window too, so closing the main window has to end the app explicitly.
+  window.on('closed', () => app.quit())
+}
+
+export function allowMainWindowToClose() {
+  quitting = true
+}
+
+export function showMainWindow() {
+  const window = mainWindow()
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+export function showMainWindowIfCreated() {
+  if (win) showMainWindow()
+}
+
+export function focusMainWindow(channel: string, ...args: unknown[]) {
+  showMainWindow()
+  mainWindow().webContents.send(channel, ...args)
+}
+
+export function sendToMainWindow(channel: string, payload: unknown) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}

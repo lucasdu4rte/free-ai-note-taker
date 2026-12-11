@@ -1,0 +1,58 @@
+import { initBackup, loadBackupStatus } from './backup/backup.ts'
+import { initCli, loadCli } from './cli.ts'
+import { initComboboxes } from './combobox.ts'
+import { errorText } from './format.ts'
+import { initMeetings, loadMeetings, processRecordedMeeting } from './meetings/meetings.ts'
+import { initNavigation } from './navigation.ts'
+import { initPreferences, loadPreferences } from './preferences.ts'
+import { initAudioDevices, refreshAudioDevices } from './recording/devices.ts'
+import { initRecording } from './recording/record-button.ts'
+import { showSaveState } from './save-state.ts'
+import { initSettings, loadSettings } from './settings/settings.ts'
+import { initShortcut, loadShortcut } from './shortcut.ts'
+import { initUiLanguage, loadUiLanguage } from './ui-language.ts'
+import { initUpdates, loadAppVersion } from './updates.ts'
+
+type StartupStep = [area: string, run: () => unknown]
+
+// Every area listens to its buttons and to the main process before any of them waits for data, so nothing that
+// happens while the window loads is missed.
+const WIRING: StartupStep[] = [
+  ['the select boxes', initComboboxes],
+  ['the settings form', initSettings],
+  ['recording', () => initRecording({ onRecorded: processRecordedMeeting })],
+  ['updates', initUpdates],
+  ['navigation', initNavigation],
+  ['the meetings', initMeetings],
+  ['the preferences', initPreferences],
+  ['the audio devices', initAudioDevices],
+  ['the agent connection', initCli],
+  ['backup', initBackup],
+  ['the app language choice', initUiLanguage],
+  ['the shortcut', initShortcut],
+]
+
+const LOADING: StartupStep[] = [
+  ['the settings', loadSettings],
+  ['the shortcut', loadShortcut],
+  ['the app version', loadAppVersion],
+  ['the preferences', loadPreferences],
+  ['the audio devices', refreshAudioDevices],
+  ['the agent connection', loadCli],
+  ['the backup status', loadBackupStatus],
+  ['the meetings', loadMeetings],
+]
+
+// One area failing, such as a settings file that cannot be read, must not keep the meeting list or Record from working.
+async function attempt(what: string, run: () => unknown) {
+  try {
+    await run()
+  } catch (error) {
+    console.error(`Could not ${what}:`, error)
+    showSaveState(`✗ ${error instanceof Error ? errorText(error) : String(error)}`, true)
+  }
+}
+
+await attempt('load the app language', loadUiLanguage)
+for (const [area, wire] of WIRING) await attempt(`set up ${area}`, wire)
+for (const [area, load] of LOADING) await attempt(`load ${area}`, load)

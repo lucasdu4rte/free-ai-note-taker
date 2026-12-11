@@ -1,0 +1,175 @@
+// Shapes that cross the process boundary (IPC) or are saved to disk. Pure types: no Node or DOM.
+
+export type Step = 'transcribe' | 'clean' | 'summarize'
+
+export type TranscriptionMode = 'transcriptions' | 'chat-audio'
+
+export interface TranscriptionConfig {
+  provider: string
+  apiKey: string
+  baseURL?: string
+  model?: string
+  mode?: TranscriptionMode
+  localModel?: string
+  language?: string
+}
+
+export interface LlmConfig {
+  provider: string
+  apiKey: string
+  baseURL: string
+  model: string
+  /** Seconds as text, as the settings form saves it; '0' means no limit. */
+  timeoutSeconds: string
+}
+
+export interface Settings {
+  transcription: TranscriptionConfig
+  transcriptionProfiles: Record<string, TranscriptionConfig>
+  llm: LlmConfig
+  llmFallbacks: LlmConfig[]
+  llmProfiles: Record<string, LlmConfig>
+  summaryLanguage: string
+}
+
+export type SettingsSection = 'transcription' | 'llm'
+
+export interface ModelListRequest {
+  provider: string
+  baseURL: string
+  apiKey: string
+  section?: SettingsSection
+}
+
+export interface MeetingInfo {
+  id: string
+  title: string
+  preview: string
+  minutes: number
+  hasSummary: boolean
+  locked: boolean
+}
+
+export interface MeetingContent {
+  summary?: string
+  transcript?: string
+}
+
+export interface MeetingDetails extends MeetingContent {
+  audioUrl?: string
+  done: Step[]
+  summaryLanguage: string
+}
+
+export interface MeetingSearchResult {
+  id: string
+  title: string
+  matches: string[]
+}
+
+export type MeetingMenuAction = 'rename' | 'toggle-lock' | 'delete'
+
+export interface ProcessResult {
+  cancelled: boolean
+}
+
+export type Theme = 'system' | 'light' | 'dark'
+
+export interface UiLanguageState {
+  preference: string
+  locale: string
+}
+
+export interface ShortcutResult {
+  label: string | null
+  taken?: boolean
+}
+
+export interface CliPartStatus {
+  installed: boolean
+  path: string
+}
+
+export type CliPart = 'command' | 'skill'
+
+export interface CliStatus {
+  supported: boolean
+  command: CliPartStatus
+  skill: CliPartStatus
+  wslCommand: string | null
+}
+
+export interface UpdateSummary {
+  version: string
+  bytes: number
+  manual?: boolean
+}
+
+export interface UpdateCheck {
+  latest: string
+  available: boolean
+  bytes: number
+  manual: boolean
+}
+
+export interface DownloadProgress {
+  transferred: number
+  total: number
+  bytesPerSecond: number
+}
+
+export interface BackupStatus {
+  available: boolean
+  configured: boolean
+  connected: boolean
+  email: string | null
+  includeAudio: boolean
+  needsReconnect: boolean
+  lastBackupAt: string | null
+  meetingsOnDrive: number
+  running: boolean
+  error: string | null
+  restorableCount: number
+  restorableBytes: number
+}
+
+export type BackupPhase = 'backup' | 'restore'
+
+export interface BackupProgress {
+  phase: BackupPhase
+  meeting: string
+  index: number
+  total: number
+  file: string
+  fraction: number
+}
+
+export interface RestorableMeeting {
+  id: string
+  folderId: string
+  title: string
+  minutes: number
+  bytes: number
+  deletedHere: boolean
+}
+
+/** `cancelled` only comes when the user stopped the round. */
+export interface BackupRunResult {
+  cancelled?: boolean
+}
+
+export interface RestoreResult {
+  restored: string[]
+  cancelled?: boolean
+}
+
+export interface ImportResult {
+  imported: string[]
+  existing: string[]
+}
+
+export type OverlayState = { phase: 'hidden' } | { phase: 'recording'; startedAt: number; systemAudio: boolean; micMuted: boolean; collapsed: boolean; llm: string }
+
+export interface DragResult {
+  moved: boolean
+}

@@ -1,0 +1,123 @@
+// The IPC contract: everything the preload script exposes to the windows as `window.api`.
+// The preload implements this interface and the main process answers each channel in src/main.
+import type {
+  BackupProgress,
+  BackupRunResult,
+  BackupStatus,
+  CliPart,
+  CliStatus,
+  DownloadProgress,
+  DragResult,
+  ImportResult,
+  LlmConfig,
+  MeetingDetails,
+  MeetingInfo,
+  MeetingMenuAction,
+  ModelListRequest,
+  OverlayState,
+  ProcessResult,
+  RestorableMeeting,
+  RestoreResult,
+  Settings,
+  SettingsSection,
+  ShortcutResult,
+  Step,
+  Theme,
+  TranscriptionConfig,
+  UiLanguageState,
+  UpdateCheck,
+  UpdateSummary,
+} from './types.ts'
+
+type Listen<Args extends unknown[]> = (callback: (...args: Args) => void) => void
+
+export interface BackupApi {
+  status: () => Promise<BackupStatus>
+  connect: () => Promise<BackupStatus>
+  disconnect: () => Promise<BackupStatus>
+  setAudio: (includeAudio: boolean) => Promise<BackupStatus>
+  run: () => Promise<BackupRunResult>
+  cancel: () => void
+  restorable: () => Promise<RestorableMeeting[]>
+  restore: (ids: string[]) => Promise<RestoreResult>
+  onProgress: Listen<[progress: BackupProgress]>
+  onChanged: Listen<[status: BackupStatus]>
+}
+
+export interface OverlayApi {
+  getState: () => Promise<OverlayState>
+  uiLanguage: () => Promise<UiLanguageState>
+  onLanguage: Listen<[locale: string]>
+  onState: Listen<[state: OverlayState]>
+  onLevel: Listen<[level: number]>
+  getOpacity: () => Promise<number>
+  onOpacity: Listen<[percent: number]>
+  stop: () => void
+  toggleMic: () => void
+  setCollapsed: (collapsed: boolean) => void
+  startDrag: () => void
+  endDrag: () => Promise<DragResult>
+  openSettings: () => void
+}
+
+export interface Api {
+  platform: string
+  shortcut: () => Promise<string | null>
+  pauseShortcut: () => Promise<void>
+  setShortcut: (accelerator: string | null) => Promise<ShortcutResult>
+  version: () => Promise<string>
+  uiLanguage: () => Promise<UiLanguageState>
+  setUiLanguage: (preference: string) => Promise<string>
+  theme: () => Promise<Theme>
+  setTheme: (theme: string) => Promise<void>
+  overlayOpacity: () => Promise<number>
+  setOverlayOpacity: (percent: number) => Promise<void>
+  keepRunning: () => Promise<boolean>
+  setKeepRunning: (enabled: boolean) => Promise<void>
+  cliStatus: () => Promise<CliStatus>
+  setCli: (part: CliPart, installed: boolean) => Promise<CliStatus>
+  checkForUpdate: () => Promise<UpdateCheck>
+  deleteMeeting: (id: string) => Promise<void>
+  startRecording: () => Promise<string>
+  sendAudio: (samples: Float32Array) => void
+  sendLevel: (level: number) => void
+  stopRecording: () => Promise<string | null>
+  processMeeting: (id: string, from: Step) => Promise<ProcessResult>
+  cancelProcessing: (id: string) => void
+  listMeetings: () => Promise<MeetingInfo[]>
+  readMeeting: (id: string) => Promise<MeetingDetails>
+  toggleTask: (id: string, index: number, done: boolean) => Promise<void>
+  renameMeeting: (id: string, title: string) => Promise<void>
+  meetingMenu: (id: string, canDelete: boolean, locked: boolean) => void
+  lockMeeting: (id: string, locked: boolean) => Promise<void>
+  setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>
+  onMeetingMenuAction: Listen<[id: string, action: MeetingMenuAction]>
+  openMeeting: (id: string) => Promise<string>
+  getSettings: () => Promise<Settings>
+  saveSettings: (settings: Settings) => Promise<void>
+  testSettings: (section: SettingsSection, config: TranscriptionConfig | LlmConfig, samples?: Float32Array) => Promise<string>
+  listModels: (config: ModelListRequest) => Promise<string[]>
+  localModels: () => Promise<Record<string, boolean>>
+  downloadLocalModel: (id: string) => Promise<void>
+  cancelLocalModelDownload: (id: string) => void
+  deleteLocalModel: (id: string) => Promise<void>
+  onLocalModelProgress: Listen<[id: string, percent: number]>
+  onTestStatus: Listen<[section: SettingsSection, status: string]>
+  onUpdateReady: Listen<[version: string]>
+  onUpdateAvailable: Listen<[update: UpdateSummary]>
+  onUpdateProgress: Listen<[progress: DownloadProgress]>
+  downloadUpdate: () => Promise<ProcessResult>
+  cancelUpdate: () => void
+  openSoundSettings: () => void
+  askMicrophoneAccess: () => Promise<boolean>
+  openMicrophoneSettings: () => void
+  installUpdate: () => void
+  openReleasePage: () => void
+  onMeetingProgress: Listen<[id: string, step: Step, detail?: string]>
+  onToggleRecording: Listen<[]>
+  onMicMuted: Listen<[muted: boolean]>
+  onShowSettings: Listen<[]>
+  importMeetings: () => Promise<ImportResult | null>
+  backup: BackupApi
+  overlay: OverlayApi
+}
