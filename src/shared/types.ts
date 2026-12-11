@@ -136,6 +136,13 @@ export interface DownloadProgress {
   bytesPerSecond: number
 }
 
+/** An error nobody caught in a window, sent to the main process to be written to the log. */
+export interface WindowError {
+  kind: 'error' | 'unhandledrejection'
+  message: string
+  stack?: string
+}
+
 export interface BackupStatus {
   available: boolean
   configured: boolean

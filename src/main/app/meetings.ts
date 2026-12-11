@@ -6,6 +6,7 @@ import { t } from '../../shared/i18n.ts'
 import { toggleTask } from '../../shared/notes.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
+import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
 import { meetingDir, modelsDir, notesDir } from './paths.ts'
 import { interruptedMeetings, notifyProcessingEnded, whileProcessing } from './processing-runs.ts'
@@ -44,12 +45,19 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
     const report = (step: Step, detail?: string) => event.sender.isDestroyed() || event.sender.send('meeting:progress', id, step, detail)
     const controller = new AbortController()
     processing.set(id, controller)
+    const steps = logProcessing(id, from)
     try {
-      await whileProcessing(meetingDir(id), async () => processMeeting(meetingDir(id), await loadSettings(), modelsDir(), report, from, transcribeInWorker, controller.signal))
+      await whileProcessing(meetingDir(id), async () => {
+        const settings = await loadSettings()
+        steps.started(settings)
+        await processMeeting(meetingDir(id), settings, modelsDir(), steps.watching(report), from, transcribeInWorker, controller.signal)
+      })
+      steps.finished()
       requestBackup()
       notifyProcessingEnded(id, 'done')
       return { cancelled: false }
     } catch (error) {
+      steps.stopped(error, controller.signal.aborted)
       if (controller.signal.aborted) return { cancelled: true }
       notifyProcessingEnded(id, 'failed')
       throw error

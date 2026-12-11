@@ -3,6 +3,7 @@ import { STEPS } from '../../shared/notes.ts'
 import { createMeetingLibrary } from '../meetings/meeting-library.ts'
 import { clearProcessingMark, markProcessing, takeInterruptedMeetings } from '../meetings/processing-mark.ts'
 import { completedSteps } from '../processing/pipeline.ts'
+import { log } from './log.ts'
 import { notify } from './notify.ts'
 import { notesDir } from './paths.ts'
 import { stayAwake } from './stay-awake.ts'
@@ -49,6 +50,6 @@ export function notifyProcessingEnded(id: string, outcome: RunOutcome) {
   try {
     showOutcome(id, outcome)
   } catch (error) {
-    console.error('Could not notify that the processing ended:', error)
+    log.error('Could not notify that the processing ended', error)
   }
 }

@@ -1,6 +1,7 @@
 import { dialog, ipcMain, shell } from 'electron'
 import { createBackupService } from '../backup/backup-service.ts'
 import { oauthCredentials } from '../backup/google-auth.ts'
+import { log } from './log.ts'
 import { googleOAuthFile, notesDir, userDataDir } from './paths.ts'
 import { decryptSecret, encryptSecret } from './secrets.ts'
 import { mainWindow, sendToMainWindow } from './windows.ts'
@@ -18,6 +19,7 @@ export function startBackup({ meetingsInUse }: { meetingsInUse: () => Set<string
     decrypt: decryptSecret,
     openBrowser: (url: string) => shell.openExternal(url),
     emit: sendToMainWindow,
+    reportError: (what, error) => log.error(what, error),
   })
 }
 
@@ -32,13 +34,16 @@ function tellBackup(notify: (service: BackupService) => void) {
   try {
     notify(backup)
   } catch (error) {
-    console.error('Backup service failed:', error)
+    log.error('Backup service failed', error)
   }
 }
 
 export const requestBackup = () => tellBackup((service) => service.request())
 export const rememberDeletedMeeting = (id: string) => tellBackup((service) => service.rememberDeleted(id))
 export const saveBackupManifest = () => tellBackup((service) => service.saveManifest())
+
+/** null while the backup service has not started. */
+export const backupConnected = async () => (backup ? (await backup.status()).connected : null)
 
 export function registerBackupIpc() {
   ipcMain.handle('backup:status', () => startedBackup().status())

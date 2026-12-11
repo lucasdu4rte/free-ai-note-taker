@@ -29,7 +29,8 @@ export const themeFile = () => inUserData('theme.txt')
 export const uiLanguageFile = () => inUserData('language.txt')
 export const overlayOpacityFile = () => inUserData('overlay-opacity.txt')
 export const keepRunningFile = () => inUserData('keep-running.txt')
-export const updateLogFile = () => inUserData('update.log')
+export const logsDir = () => inUserData('logs')
+export const logFile = () => path.join(logsDir(), 'app.log')
 
 export function meetingDir(id: string) {
   if (!MEETING_ID.test(id)) throw new Error(t('error.invalidMeeting', { id }))

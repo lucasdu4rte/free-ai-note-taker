@@ -5,6 +5,7 @@ import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
 import { FILES } from '../meetings/meeting-files.ts'
 import { audioSeconds } from '../meetings/meeting-library.ts'
 import { floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
+import { log } from './log.ts'
 import { hideOverlay, isOverlayCollapsed, overlayWindow, showOverlay } from './overlay.ts'
 import { meetingDir } from './paths.ts'
 import { assertRoomToRecord, protectRecording } from './recording-protection.ts'
@@ -67,6 +68,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
       fd = fs.openSync(path.join(dir, FILES.audio), 'w')
       fs.writeSync(fd, wavHeader(0))
       recording = { id, fd, protection: protectRecording(askWindowToStop), writeFailed: false }
+      log.info(`recording ${id} started`)
       onRecordingChanged()
       const { llm } = await loadSettings()
       const systemAudio = process.platform === 'win32' || process.platform === 'darwin'
@@ -80,6 +82,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
       })
       return id
     } catch (error) {
+      log.error(`recording ${id} could not start`, error)
       discardFailedStart(dir, fd)
       throw error
     }
@@ -91,7 +94,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     try {
       fs.writeSync(recording.fd, floatToInt16(samples))
     } catch (error) {
-      console.error('Could not write the recording:', error)
+      log.error('Could not write the recording', error)
       recording.writeFailed = true
       askWindowToStop('write-failed')
     }
@@ -112,8 +115,10 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     const audio = path.join(meetingDir(id), FILES.audio)
     repairWavHeader(audio)
     hideOverlay()
+    log.info(`recording ${id} stopped duration=${audioSeconds(audio).toFixed(1)}s`)
     // A press-and-release of the shortcut leaves an empty meeting nobody wants in the list.
     if (audioSeconds(audio) >= MIN_RECORDING_SECONDS) return id
+    log.info(`recording ${id} discarded: shorter than ${MIN_RECORDING_SECONDS}s`)
     fs.rmSync(meetingDir(id), { recursive: true, force: true })
     return null
   })

@@ -16,6 +16,10 @@ export interface BackupEvents {
   'backup:progress': BackupProgress
 }
 
+export type ReportError = (what: string, error: unknown) => void
+
+const printError: ReportError = (what, error) => console.error(`${what}:`, error)
+
 export type BackupEmitter = <Channel extends keyof BackupEvents>(channel: Channel, payload: BackupEvents[Channel]) => void
 
 export interface BackupServiceOptions {
@@ -27,6 +31,8 @@ export interface BackupServiceOptions {
   decrypt: (stored: string) => Promise<string>
   openBrowser: (url: string) => unknown
   emit: BackupEmitter
+  /** Told about every failure, with the error as it was thrown. Without one, failures go to the terminal. */
+  reportError?: ReportError
   signIn?: (options: SignInOptions) => Promise<Pick<GoogleTokens, 'refreshToken'>>
   createDrive?: (options: DriveOptions) => Drive
   revokeToken?: (token: string) => Promise<unknown>
@@ -100,18 +106,18 @@ function throttledProgress(phase: BackupPhase, emit: BackupEmitter): OnTransferP
   }
 }
 
-async function importInto(notesDir: string, sourceDir: string): Promise<ImportResult> {
+async function importInto(notesDir: string, sourceDir: string, reportError: ReportError): Promise<ImportResult> {
   try {
     return await importMeetings({ sourceDir, notesDir })
   } catch (error) {
-    console.error('Import failed:', error)
+    reportError('Import failed', error)
     throw new Error(t('import.failed', { error: (error as Error).message }))
   }
 }
 
 // The meeting handlers call this service after their own work is done, so a broken backup (a corrupt manifest, say)
 // must still give them a service whose hooks do nothing instead of throwing.
-function unavailableService({ credentials, notesDir, reason }: Pick<BackupServiceOptions, 'credentials' | 'notesDir'> & { reason: string }): BackupService {
+function unavailableService({ credentials, notesDir, reason, reportError = printError }: Pick<BackupServiceOptions, 'credentials' | 'notesDir' | 'reportError'> & { reason: string }): BackupService {
   const refuse = async () => {
     throw new Error(reason)
   }
@@ -136,7 +142,7 @@ function unavailableService({ credentials, notesDir, reason }: Pick<BackupServic
     run: refuse,
     restorable: refuse,
     restore: refuse,
-    importFolder: async (sourceDir) => importInto(notesDir(), sourceDir),
+    importFolder: async (sourceDir) => importInto(notesDir(), sourceDir, reportError),
     cancel() {},
     request() {},
     rememberDeleted() {},
@@ -148,7 +154,8 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
   try {
     return createAvailableService(options)
   } catch (error) {
-    console.error('Backup service unavailable:', error)
+    const reportError = options.reportError ?? printError
+    reportError('Backup service unavailable', error)
     return unavailableService({ ...options, reason: t('backup.unavailable', { error: (error as Error).message }) })
   }
 }
@@ -164,6 +171,7 @@ function createAvailableService({
   decrypt,
   openBrowser,
   emit,
+  reportError = printError,
   signIn = signInWithGoogle,
   createDrive = createGoogleDrive,
   revokeToken = revokeGoogleToken,
@@ -194,7 +202,7 @@ function createAvailableService({
     try {
       return { includeAudio: true, ...saved, refreshToken: await decrypt(saved.refreshToken) }
     } catch (error) {
-      console.error('Could not decrypt the Google Drive token:', error)
+      reportError('Could not decrypt the Google Drive token', error)
       needsReconnect = true
       return { includeAudio: true, ...saved, refreshToken: null }
     }
@@ -252,7 +260,7 @@ function createAvailableService({
       needsReconnect = true
       return Object.assign(new Error(t('backup.reconnect')), { code: 'reconnect' })
     }
-    console.error(`${messageKey}:`, error)
+    reportError(messageKey, error)
     const common = COMMON_FAILURES.find((failure) => failure.matches(error as BackupError))
     if (common) return new Error(t(common.messageKey))
     return new Error(t(messageKey, { error: (error as BackupError).message }))
@@ -455,7 +463,7 @@ function createAvailableService({
   async function importFolder(sourceDir: string) {
     await ready
     requireIdle()
-    const result = await enqueue(() => importInto(notesDir(), sourceDir))
+    const result = await enqueue(() => importInto(notesDir(), sourceDir, reportError))
     requestBackup()
     return result
   }

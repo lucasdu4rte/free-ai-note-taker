@@ -1,14 +1,14 @@
 import { app, ipcMain, shell } from 'electron'
-import fs from 'node:fs'
 import electronUpdater from 'electron-updater'
 import { t } from '../../shared/i18n.ts'
 import { releaseUpdate } from '../../shared/notes.ts'
+import { log } from './log.ts'
 import { overlayWindow } from './overlay.ts'
-import { updateLogFile } from './paths.ts'
 import { isRecording } from './recording.ts'
 import { mainWindow } from './windows.ts'
 import type { CancellationToken, UpdateInfo } from 'electron-updater'
 import type { GithubRelease } from '../../shared/notes.ts'
+import type { LogLevel } from '../diagnostics/logger.ts'
 
 // Updates come from this repo's GitHub Releases (latest.yml). A downloaded update installs when the app quits,
 // so it never cuts a recording short; the sidebar also offers to restart right away.
@@ -22,12 +22,14 @@ const LATEST_RELEASE_API = 'https://api.github.com/repos/lucasdu4rte/free-ai-not
 let updateDownload: CancellationToken | null = null
 const updateSummary = (info: UpdateInfo) => ({ version: info.version, bytes: info.files?.[0]?.size ?? 0 })
 const errorDetail = (error: unknown) => (error instanceof Error ? (error.stack ?? error.message) : String(error))
-const logUpdate = (level: string) => (message: string) => fs.appendFileSync(updateLogFile(), `${new Date().toISOString()} ${level} ${message}\n`)
+const logUpdate = (level: LogLevel) => (message: string) => log[level](`update: ${message}`)
 
 async function checkReleasePage() {
   const response = await fetch(LATEST_RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } })
   if (!response.ok) throw new Error(`${LATEST_RELEASE_API} answered HTTP ${response.status}`)
-  return releaseUpdate((await response.json()) as GithubRelease, app.getVersion(), process.arch)
+  const update = releaseUpdate((await response.json()) as GithubRelease, app.getVersion(), process.arch)
+  logUpdate('info')(`the latest release is ${update.latest}, this app is ${app.getVersion()}`)
+  return update
 }
 
 async function checkWithUpdater() {

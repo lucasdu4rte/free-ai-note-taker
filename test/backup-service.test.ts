@@ -43,6 +43,30 @@ test('a corrupt manifest leaves the backup unavailable instead of throwing', asy
   await assert.rejects(service.connect(), { message: status.error })
 })
 
+test('a failure is handed to the reporter the app gave, with the error as it was thrown', async () => {
+  const { userDataDir, notesDir } = serviceWithCorruptManifest()
+  const reported: [what: string, error: unknown][] = []
+
+  const service = createBackupService({
+    credentials: { clientId: 'id', clientSecret: 'secret' },
+    notesDir: () => notesDir,
+    userDataDir,
+    skipIds: () => new Set(),
+    encrypt: async (text) => text,
+    decrypt: async (text) => text,
+    openBrowser: () => {},
+    emit: () => {},
+    reportError: (what, error) => reported.push([what, error]),
+  })
+  await assert.rejects(service.importFolder(path.join(userDataDir, 'no-such-folder')))
+
+  assert.deepEqual(
+    reported.map(([what]) => what),
+    ['Backup service unavailable', 'Import failed'],
+  )
+  assert.ok(reported.every(([, error]) => error instanceof Error))
+})
+
 test('an unavailable backup never breaks the meeting hooks or the import', async () => {
   const { dir, userDataDir, notesDir, create } = serviceWithCorruptManifest()
   const source = path.join(dir, 'source', MEETING)

@@ -3,6 +3,7 @@ import { translateStatic } from '../i18n-dom.ts'
 import { redrawBackup } from './backup/backup.ts'
 import { redrawCli } from './cli.ts'
 import { syncCombobox } from './combobox.ts'
+import { redrawDiagnostics } from './diagnostics.ts'
 import { $, api } from './dom.ts'
 import { errorText } from './format.ts'
 import { showMeeting } from './meetings/detail.ts'
@@ -59,6 +60,7 @@ function applyUiLanguage(locale: string) {
   document.querySelectorAll('select').forEach(syncCombobox)
   redrawShortcut()
   redrawUpdateResult()
+  redrawDiagnostics()
   redrawCli()
   redrawBackup()
   renderProviderLabels(readSettings())

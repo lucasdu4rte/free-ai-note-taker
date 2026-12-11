@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { t } from '../../shared/i18n.ts'
+import { log } from './log.ts'
 import { notify } from './notify.ts'
 import { notesDir } from './paths.ts'
 import { LONG_RECORDING_MS, MIN_FREE_BYTES_TO_START, SILENCE_STRETCH_MS, createRecordingWatch, lacksRoomToRecord } from './recording-watch.ts'
@@ -57,7 +58,7 @@ export function protectRecording(requestStop: (reason: RecordingStopReason) => v
     for (const action of watch.check(freeBytes)) act[action](free)
   }
 
-  const timer = setInterval(() => check().catch((error: unknown) => console.error('Could not check on the recording:', error)), CHECK_INTERVAL_MS)
+  const timer = setInterval(() => check().catch((error: unknown) => log.error('Could not check on the recording', error)), CHECK_INTERVAL_MS)
 
   return {
     hearLevel: watch.hearLevel,

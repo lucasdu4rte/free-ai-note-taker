@@ -1,6 +1,8 @@
 import { app, globalShortcut, net } from 'electron'
 import { registerBackupIpc, rememberDeletedMeeting, requestBackup, saveBackupManifest, startBackup } from './app/backup-ipc.ts'
 import { refreshCliFiles, registerCliIpc } from './app/cli-ipc.ts'
+import { registerDiagnosticsIpc } from './app/diagnostics-ipc.ts'
+import { logAppStart, startLogging } from './app/log.ts'
 import { meetingsInUse, registerMeetingIpc } from './app/meetings.ts'
 import { createOverlay, registerOverlayIpc } from './app/overlay.ts'
 import { settingsFile, useSandboxHomeIfAsked } from './app/paths.ts'
@@ -17,6 +19,7 @@ import { allowMainWindowToClose, createMainWindow, showMainWindowIfCreated } fro
 globalThis.fetch = net.fetch as typeof fetch
 
 useSandboxHomeIfAsked()
+startLogging()
 
 const settings = createSettingsStore({ file: settingsFile, encrypt: encryptSecret, decrypt: decryptSecret })
 
@@ -26,6 +29,7 @@ registerBackupIpc()
 registerSettingsIpc(settings)
 registerOverlayIpc()
 registerUpdateIpc()
+registerDiagnosticsIpc({ loadSettings: settings.loadSettings })
 registerPreferencesIpc()
 registerCliIpc()
 
@@ -38,6 +42,7 @@ app.on('activate', showMainWindowIfCreated)
 app.whenReady().then(() => {
   applySavedTheme()
   applySavedUiLanguage()
+  logAppStart()
   allowSystemAudioCapture()
   createMainWindow({ keepsRunningOnClose })
   createOverlay()

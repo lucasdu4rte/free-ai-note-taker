@@ -449,6 +449,11 @@
               <div class="setting"><span data-i18n="update.version">Versão instalada<small id="update-result" role="status"></small></span><span id="app-version" class="version"></span><button type="button" id="check-update" class="test-btn" data-i18n="update.check">Procurar atualização</button><button type="button" id="update-download" class="test-btn" hidden></button><button type="button" id="update-install" class="test-btn" data-i18n="update.install" hidden>Reiniciar e atualizar</button></div>
               <div id="update-progress-row" class="setting" hidden><span><span data-i18n="update.downloading">Baixando a versão</span> <span id="update-progress-version"></span><small id="update-progress-text"></small></span><progress id="update-progress" max="1" value="0" aria-label="Progresso do download" data-i18n-aria-label="update.progress"></progress><button type="button" id="update-cancel" class="test-btn" data-i18n="action.cancel">Cancelar</button></div>
             </div>
+            <div class="group">
+              <div class="setting"><span data-i18n="diagnostics.label">Diagnóstico para pedir ajuda<small id="diagnostics-result" role="status"></small></span><button type="button" id="copy-diagnostics" class="test-btn" data-i18n="diagnostics.copy">Copiar diagnóstico</button></div>
+              <div class="setting"><span data-i18n="diagnostics.logs">Registros do app<small id="logs-result" role="status"></small></span><button type="button" id="open-logs" class="test-btn" data-i18n="diagnostics.openLogs">Abrir pasta dos logs</button></div>
+            </div>
+            <p class="hint" data-i18n="diagnostics.privacy">O diagnóstico e os registros não levam o conteúdo das suas reuniões nem as suas chaves. Pode enviar sem receio quando pedir ajuda.</p>
           </section>
           <p class="hint" data-i18n="settings.footer">As chaves ficam criptografadas pelo sistema. As mudanças são salvas sozinhas.</p>
         </form>

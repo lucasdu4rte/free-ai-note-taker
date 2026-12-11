@@ -1,6 +1,8 @@
+import { reportUncaughtErrors } from '../error-reports.ts'
 import { initBackup, loadBackupStatus } from './backup/backup.ts'
 import { initCli, loadCli } from './cli.ts'
 import { initComboboxes } from './combobox.ts'
+import { initDiagnostics } from './diagnostics.ts'
 import { errorText } from './format.ts'
 import { initMeetings, loadMeetings, processRecordedMeeting } from './meetings/meetings.ts'
 import { initNavigation } from './navigation.ts'
@@ -23,6 +25,7 @@ const WIRING: StartupStep[] = [
   ['the settings form', initSettings],
   ['recording', () => initRecording({ onRecorded: processRecordedMeeting })],
   ['updates', initUpdates],
+  ['the diagnostics', initDiagnostics],
   ['navigation', initNavigation],
   ['the meetings', initMeetings],
   ['the preferences', initPreferences],
@@ -55,6 +58,7 @@ async function attempt(what: string, run: () => unknown) {
   }
 }
 
+reportUncaughtErrors()
 await attempt('load the app language', loadUiLanguage)
 for (const [area, wire] of WIRING) await attempt(`set up ${area}`, wire)
 for (const [area, load] of LOADING) await attempt(`load ${area}`, load)

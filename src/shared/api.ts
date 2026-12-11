@@ -30,6 +30,7 @@ import type {
   UiLanguageState,
   UpdateCheck,
   UpdateSummary,
+  WindowError,
 } from './types.ts'
 
 type Listen<Args extends unknown[]> = (callback: (...args: Args) => void) => void
@@ -123,6 +124,9 @@ export interface Api {
   openMicrophoneSettings: () => void
   installUpdate: () => void
   openReleasePage: () => void
+  copyDiagnostics: () => Promise<void>
+  openLogsFolder: () => Promise<void>
+  reportError: (error: WindowError) => void
   onMeetingProgress: Listen<[id: string, step: Step, detail?: string]>
   onToggleRecording: Listen<[]>
   onMicMuted: Listen<[muted: boolean]>

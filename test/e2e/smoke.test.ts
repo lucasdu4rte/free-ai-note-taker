@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { _electron as electron } from 'playwright-core'
 import type { ElectronApplication, Page } from 'playwright-core'
 import { SAMPLE_RATE, encodeWav } from '../../src/main/processing/wav.ts'
+import type { Settings } from '../../src/shared/types.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
 const MEETING_ID = '2026-01-15 10-00-00'
@@ -15,6 +16,7 @@ const MEETING_TITLE = 'Planejamento do trimestre'
 const SUMMARY = `# ${MEETING_TITLE}\n\n## Resumo\n\n- Orçamento aprovado para o trimestre.\n\n## Tarefas\n\n- [ ] Ana: enviar a proposta revisada\n`
 const TRANSCRIPT = '[00:00] Vamos começar pelo orçamento.\n[00:12] O orçamento foi aprovado.\n'
 const SETTINGS_PAGES = ['transcription', 'llm', 'recording', 'backup', 'appearance', 'agents', 'about']
+const FAKE_API_KEY = 'sk-proj-e2eFakeKeyZx9mQ2vL7kT4bN8cR1wY6uE3aS5dF0gH2jK4lP7o'
 
 let home: string
 let app: ElectronApplication
@@ -42,6 +44,14 @@ const launch = (folder: string) => electron.launch({ ...(packagedApp ? { executa
 async function mainWindow(launched: ElectronApplication) {
   const isMain = (window: Page) => window.url().includes('main-window/index.html')
   return launched.windows().find(isMain) ?? launched.waitForEvent('window', isMain)
+}
+
+const logFile = (folder: string) => path.join(folder, 'userData', 'logs', 'app.log')
+const readLog = (folder: string) => (fs.existsSync(logFile(folder)) ? fs.readFileSync(logFile(folder), 'utf8') : '')
+
+async function untilLogged(folder: string, text: string) {
+  for (let attempt = 0; attempt < 50 && !readLog(folder).includes(text); attempt++) await new Promise((resolve) => setTimeout(resolve, 100))
+  return readLog(folder)
 }
 
 function collectErrors(window: Page, errors: string[]) {
@@ -157,6 +167,55 @@ test('fills every settings page with what the main process answers', async () =>
   assert.notEqual(await page.locator('#cli-skill-result').textContent(), '')
   assert.notEqual(await page.locator('#update-result').textContent(), '')
   assert.equal(await page.locator('#save-state').isHidden(), true)
+})
+
+test('offers to copy the diagnostics and to open the logs folder on the About page', async () => {
+  await page.locator('button[data-page="about"]').click()
+  await page.locator('#copy-diagnostics').waitFor({ state: 'visible' })
+  await page.locator('#open-logs').waitFor({ state: 'visible' })
+  assert.equal(await page.locator('#copy-diagnostics').isEnabled(), true)
+  assert.equal(await page.locator('#open-logs').isEnabled(), true)
+  assert.notEqual(await page.locator('#diagnostics-result').textContent(), '')
+  assert.notEqual(await page.locator('#logs-result').textContent(), '')
+  assert.equal(await page.locator('section[data-page="about"] [data-i18n="diagnostics.privacy"]').isVisible(), true)
+})
+
+test('copies a diagnostics report that has the app version and not the saved API key', async () => {
+  const settings = (await page.evaluate('window.api.getSettings()')) as Settings
+  await page.evaluate(`window.api.saveSettings(${JSON.stringify({ ...settings, llm: { ...settings.llm, apiKey: FAKE_API_KEY } })})`)
+  const version = await page.locator('#app-version').textContent()
+  const clipboardBefore = await app.evaluate(({ clipboard }) => clipboard.readText())
+  try {
+    await page.locator('#copy-diagnostics').click()
+    await page.locator('#diagnostics-result.ok').waitFor()
+    const report = await app.evaluate(({ clipboard }) => clipboard.readText())
+    assert.ok(report.includes(`App version: ${version}`), report)
+    assert.match(report, /^ {2}1\. \S+ · model \S+ · key: yes$/m)
+    assert.match(report, /INFO {2}app started version=/)
+    assert.equal(report.includes(FAKE_API_KEY), false, report)
+    assert.equal(report.includes(MEETING_TITLE), false, report)
+    assert.equal(readLog(home).includes(FAKE_API_KEY), false)
+  } finally {
+    await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore)
+  }
+})
+
+test('writes an error nobody caught in a window to the log file', async () => {
+  const errorHome = homeWithOneMeeting()
+  const errorApp = await launch(errorHome)
+  try {
+    const window = await mainWindow(errorApp)
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    await window.evaluate(`setTimeout(() => { throw new Error('e2e uncaught with key ${FAKE_API_KEY}') })`)
+    await window.evaluate("void Promise.reject(new Error('e2e rejected'))")
+    const log = await untilLogged(errorHome, 'e2e rejected')
+    assert.match(log, /ERROR main window error: Error: e2e uncaught with key \[removed\]/)
+    assert.match(log, /ERROR main window unhandledrejection: Error: e2e rejected/)
+    assert.equal(log.includes(FAKE_API_KEY), false)
+  } finally {
+    await errorApp.close()
+    fs.rmSync(errorHome, { recursive: true, force: true })
+  }
 })
 
 test('keeps the recording overlay hidden until a recording starts', async () => {

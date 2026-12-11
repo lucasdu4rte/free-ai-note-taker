@@ -1,8 +1,11 @@
 import { setLocale, t } from '../../shared/i18n.ts'
+import { reportUncaughtErrors } from '../error-reports.ts'
 import { translateStatic } from '../i18n-dom.ts'
 import type { OverlayState } from '../../shared/types.ts'
 
 type RecordingState = Extract<OverlayState, { phase: 'recording' }>
+
+reportUncaughtErrors()
 
 const { overlay } = window.api
 const $ = (id: string) => document.getElementById(id)!
