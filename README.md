@@ -48,19 +48,16 @@ Requer Node 24 (`fnm use`).
 
 ```bash
 npm install
-```
-
-```bash
 npm start
 ```
 
-```bash
-npm test
-```
+O código é TypeScript: o `npm start` compila para `out/` e abre o app. Antes de enviar uma mudança, rode `npm run check` (lint, tipos e testes) e `npm run test:e2e` (abre o app numa pasta descartável e confere as telas).
+
+Quer contribuir? Comece pelo [CONTRIBUTING.md](CONTRIBUTING.md) e pelo mapa do código em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Para incluir o teste do Parakeet local, aponte `MODELS_DIR` para a pasta de modelos que o app baixou (no macOS, `~/Library/Application Support/Free AI Note Taker/models`).
 
-**Backup no Google Drive:** quem gera o app precisa de um cliente OAuth próprio no Google Cloud. Rode `scripts/setup-google-drive.sh` uma vez: ele guia a criação do projeto e do cliente, grava `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET` no `.env` e, se você quiser, nos secrets do GitHub que o workflow `Build` usa. O `npm run dist:win` / `dist:mac` coloca essas credenciais em `src/google-oauth.json` (fora do git); sem elas, o instalador sai com o backup desligado. No `npm start`, o app lê as duas variáveis do ambiente (`set -a; source .env; set +a; npm start`).
+**Backup no Google Drive:** quem gera o app precisa de um cliente OAuth próprio no Google Cloud. Rode `scripts/setup-google-drive.sh` uma vez: ele guia a criação do projeto e do cliente, grava `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET` no `.env` e, se você quiser, nos secrets do GitHub que o workflow `Build` usa. O `npm run dist:win` / `dist:mac` coloca essas credenciais em `out/google-oauth.json` (fora do git); sem elas, o instalador sai com o backup desligado. No `npm start`, o app lê as duas variáveis do ambiente (`set -a; source .env; set +a; npm start`).
 
 ## Gerar o instalador do Windows
 
