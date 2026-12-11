@@ -1,4 +1,5 @@
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -675,6 +676,19 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+const turnOfTheLoop = () => new Promise((resolve) => setImmediate(resolve))
+
+// The scheduler tests move the clock themselves: with real pauses, a busy machine decides whether a request lands before or after a round.
+function ownClock(context: TestContext) {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  return async (ms: number) => {
+    for (let passed = 0; passed < ms; passed++) {
+      context.mock.timers.tick(1)
+      await turnOfTheLoop()
+    }
+  }
+}
+
 function countingScheduler(roundBody: (signal: AbortSignal, round: number) => unknown = () => {}) {
   const signals: AbortSignal[] = []
   const scheduler = createScheduler({
@@ -687,67 +701,72 @@ function countingScheduler(roundBody: (signal: AbortSignal, round: number) => un
   return { scheduler, signals }
 }
 
-test('requests close together run one round', async () => {
+test('requests close together run one round', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler()
 
   scheduler.request()
-  await pause(5)
+  await elapse(5)
   scheduler.request()
   scheduler.request()
-  await pause(40)
+  await elapse(40)
 
   assert.equal(signals.length, 1)
 })
 
-test('requests during a round run one more round after it', async () => {
+test('requests during a round run one more round after it', async (context) => {
+  const elapse = ownClock(context)
   const firstRound = deferred()
   const { scheduler, signals } = countingScheduler((_signal, round) => (round === 1 ? firstRound.promise : undefined))
 
   scheduler.request()
-  await pause(20)
+  await elapse(20)
   scheduler.request()
   scheduler.request()
-  await pause(30)
+  await elapse(30)
   assert.equal(signals.length, 1)
 
   firstRound.resolve()
-  await pause(40)
+  await elapse(40)
 
   assert.equal(signals.length, 2)
 })
 
-test('the scheduler stops after a reconnect error', async () => {
+test('the scheduler stops after a reconnect error', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler(() => {
     throw Object.assign(new Error('token revoked'), { code: 'reconnect' })
   })
 
   scheduler.request()
-  await pause(30)
+  await elapse(30)
   scheduler.request()
-  await pause(30)
+  await elapse(30)
   assert.equal(signals.length, 1)
 
   scheduler.start()
   scheduler.request()
-  await pause(30)
+  await elapse(30)
 
   assert.equal(signals.length, 2)
 })
 
-test('other round errors do not stop the scheduler', async () => {
+test('other round errors do not stop the scheduler', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler(() => {
     throw new Error('network down')
   })
 
   scheduler.request()
-  await pause(30)
+  await elapse(30)
   scheduler.request()
-  await pause(30)
+  await elapse(30)
 
   assert.equal(signals.length, 2)
 })
 
-test('cancel aborts the round in progress and drops the queued one', async () => {
+test('cancel aborts the round in progress and drops the queued one', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler(
     (signal) =>
       new Promise((_resolve, reject) => {
@@ -756,16 +775,17 @@ test('cancel aborts the round in progress and drops the queued one', async () =>
   )
 
   scheduler.request()
-  await pause(20)
+  await elapse(20)
   scheduler.request()
   scheduler.cancel()
-  await pause(40)
+  await elapse(40)
 
   assert.equal(signals.length, 1)
   assert.ok(signals[0].aborted)
 })
 
-test('stop aborts the round and ignores requests until start', async () => {
+test('stop aborts the round and ignores requests until start', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler(
     (signal) =>
       new Promise((_resolve, reject) => {
@@ -774,21 +794,22 @@ test('stop aborts the round and ignores requests until start', async () => {
   )
 
   scheduler.request()
-  await pause(20)
+  await elapse(20)
   scheduler.stop()
   scheduler.request()
-  await pause(30)
+  await elapse(30)
 
   assert.ok(signals[0].aborted)
   assert.equal(signals.length, 1)
 })
 
-test('a stopped scheduler drops the request still waiting for its delay', async () => {
+test('a stopped scheduler drops the request still waiting for its delay', async (context) => {
+  const elapse = ownClock(context)
   const { scheduler, signals } = countingScheduler()
 
   scheduler.request()
   scheduler.stop()
-  await pause(30)
+  await elapse(30)
 
   assert.equal(signals.length, 0)
 })
