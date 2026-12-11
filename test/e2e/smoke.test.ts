@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import { _electron as electron } from 'playwright-core'
 import type { ElectronApplication, Page } from 'playwright-core'
+import { SAMPLE_RATE, encodeWav } from '../../src/main/processing/wav.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
 const MEETING_ID = '2026-01-15 10-00-00'
@@ -70,6 +71,72 @@ test('lists the meetings in the notes folder and opens the first one', async () 
 test('shows the transcript of the open meeting', async () => {
   await page.locator('#tab-transcript').click()
   await page.locator('#panel-transcript').getByText('O orçamento foi aprovado.').waitFor()
+})
+
+test('plays the audio from a time mark, which is plain text while the meeting has no audio', async () => {
+  const audio = path.join(home, 'documents', 'Free AI Note Taker', MEETING_ID, 'audio.wav')
+  const reopenMeeting = () => page.locator('#meetings .row').first().click()
+  assert.equal(await page.locator('#panel-transcript .time-mark').count(), 0)
+  assert.equal(await page.locator('#panel-transcript .line time').count(), 2)
+
+  fs.writeFileSync(audio, encodeWav(new Float32Array(SAMPLE_RATE * 30)))
+  await reopenMeeting()
+  await page.locator('#panel-transcript .time-mark[aria-label*="00:12"]').click()
+  await page.locator('#panel-transcript .line.playing').getByText('O orçamento foi aprovado.').waitFor()
+  assert.deepEqual(await page.evaluate("[document.querySelector('#player').currentTime >= 12, document.querySelector('#player').paused]"), [true, false])
+
+  await page.evaluate("document.querySelector('#player').pause()")
+  fs.rmSync(audio)
+  await reopenMeeting()
+  await page.locator('#player').waitFor({ state: 'hidden' })
+})
+
+test('searches what was said in every meeting, without needing the accents, and opens the line found', async () => {
+  await page.locator('#tab-summary').click()
+  await page.locator('button[data-view="settings"]').click()
+  await page.keyboard.press('ControlOrMeta+f')
+  assert.equal(await page.evaluate('document.activeElement.id'), 'search')
+
+  await page.keyboard.type('comecar')
+  await page.locator('#meetings .row mark').getByText('começar').click()
+  await page.locator('#panel-transcript .line.found').getByText('Vamos começar pelo orçamento.').waitFor()
+  assert.equal(await page.locator('#tab-transcript').getAttribute('aria-selected'), 'true')
+
+  await page.locator('#search').fill('nada disso existe')
+  await page.locator('#meetings .empty').getByText('nada disso existe').waitFor()
+
+  await page.locator('#search').press('Escape')
+  await page.locator('#meetings .row.on .row-preview').waitFor()
+  assert.equal(await page.locator('#search').inputValue(), '')
+})
+
+test('copies the shown tab as formatted text for rich editors and as Markdown for plain ones', async () => {
+  await page.evaluate(`navigator.clipboard.write = async ([item]) => {
+    const flavours = await Promise.all(item.types.map(async (type) => [type, await (await item.getType(type)).text()]))
+    window.copied = Object.fromEntries(flavours)
+  }`)
+  await page.locator('#tab-summary').click()
+  await page.locator('#copy').click()
+  await page.locator('#meeting-status:not(:empty)').waitFor()
+  const copied = (await page.evaluate('window.copied')) as Record<string, string>
+
+  assert.equal(copied['text/plain'], SUMMARY)
+  assert.match(
+    copied['text/html'] ?? '',
+    /^<h1>Planejamento do trimestre<\/h1>\n<h2>Resumo<\/h2>\n<ul><li>Orçamento aprovado para o trimestre.<\/li><\/ul>\n<h2>Tarefas<\/h2>\n<p class="task">☐ Ana: enviar a proposta revisada<\/p>$/,
+  )
+})
+
+test('saves the open meeting as a PDF named after its day and title, in the folder the user picks', async () => {
+  await app.evaluate(({ dialog, shell }, folder) => {
+    dialog.showSaveDialog = async (_window: unknown, options?: { defaultPath?: string }) => ({ canceled: false, filePath: `${folder}/${options?.defaultPath}` })
+    shell.showItemInFolder = () => {}
+  }, home)
+  await page.locator('#export-pdf').click()
+  await page.locator('#meeting-status').getByText('.pdf').waitFor()
+
+  const pdf = fs.readFileSync(path.join(home, `2026-01-15 ${MEETING_TITLE}.pdf`))
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
 })
 
 test('opens every settings page', async () => {

@@ -5,6 +5,7 @@ interface ShownMeeting {
   summaryText: string | undefined
   transcriptText: string | undefined
   summaryLanguage: string
+  hasAudio: boolean
 }
 
-export const shown: ShownMeeting = { doneSteps: [], summaryText: undefined, transcriptText: undefined, summaryLanguage: '' }
+export const shown: ShownMeeting = { doneSteps: [], summaryText: undefined, transcriptText: undefined, summaryLanguage: '', hasAudio: false }

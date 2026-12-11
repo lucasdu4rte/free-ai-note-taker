@@ -4,12 +4,15 @@ import { FILES, MEETING_ID, readIfExists } from './meeting-files.ts'
 import { parseSummary, summaryPreview } from '../../shared/notes.ts'
 import { HEADER_BYTES, SAMPLE_RATE } from '../processing/wav.ts'
 import { t } from '../../shared/i18n.ts'
-import type { MeetingContent, MeetingInfo, MeetingSearchResult } from '../../shared/types.ts'
+import { foldText } from '../../shared/search.ts'
+import type { MeetingContent, MeetingInfo, MeetingSearchHit, MeetingSearchHits, MeetingSearchResult, MeetingSearchSource } from '../../shared/types.ts'
 
 export interface MeetingLibrary {
   list: () => MeetingInfo[]
   read: (id: string) => MeetingContent
   search: (query: string) => MeetingSearchResult[]
+  /** The same search, saying where each matching line was found. */
+  searchLines: (query: string) => MeetingSearchHits[]
 }
 
 const MAX_MATCHES_PER_MEETING = 5
@@ -57,17 +60,20 @@ export function createMeetingLibrary(notesDir: () => string, { hiddenIds = () =>
     return readMeetingText(dirOf(id))
   }
 
-  function search(query: string): MeetingSearchResult[] {
-    const needle = String(query ?? '')
-      .trim()
-      .toLowerCase()
+  function searchLines(query: string): MeetingSearchHits[] {
+    const needle = foldText(String(query ?? '').trim())
     if (!needle) throw new Error(t('error.emptySearch'))
+    const hitsIn = (source: MeetingSearchSource, text: string): MeetingSearchHit[] =>
+      text.split('\n').flatMap((line, index) => (foldText(line).includes(needle) ? [{ source, line: index, text: line.trim() }] : []))
     return list().flatMap((meeting) => {
       const { summary = '', transcript = '' } = read(meeting.id)
-      const lines = [meeting.title, ...summary.split('\n'), ...transcript.split('\n')].filter((line) => line?.toLowerCase().includes(needle))
-      return lines.length ? [{ id: meeting.id, title: meeting.title, matches: lines.slice(0, MAX_MATCHES_PER_MEETING).map((line) => line.trim()) }] : []
+      if (!foldText(`${meeting.title}\n${summary}\n${transcript}`).includes(needle)) return []
+      const hits = [...hitsIn('title', meeting.title), ...hitsIn('summary', summary), ...hitsIn('transcript', transcript)]
+      return hits.length ? [{ id: meeting.id, title: meeting.title, hits: hits.slice(0, MAX_MATCHES_PER_MEETING) }] : []
     })
   }
 
-  return { list, read, search }
+  const search = (query: string): MeetingSearchResult[] => searchLines(query).map(({ id, title, hits }) => ({ id, title, matches: hits.map((hit) => hit.text) }))
+
+  return { list, read, search, searchLines }
 }

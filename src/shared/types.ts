@@ -70,6 +70,21 @@ export interface MeetingSearchResult {
   matches: string[]
 }
 
+export type MeetingSearchSource = 'title' | 'summary' | 'transcript'
+
+export interface MeetingSearchHit {
+  source: MeetingSearchSource
+  /** Position of the line in the summary or the transcript, counted from 0. */
+  line: number
+  text: string
+}
+
+export interface MeetingSearchHits {
+  id: string
+  title: string
+  hits: MeetingSearchHit[]
+}
+
 export type MeetingMenuAction = 'rename' | 'toggle-lock' | 'delete'
 
 export interface ProcessResult {

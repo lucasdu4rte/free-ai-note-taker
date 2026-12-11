@@ -13,6 +13,7 @@ import type {
   MeetingDetails,
   MeetingInfo,
   MeetingMenuAction,
+  MeetingSearchHits,
   ModelListRequest,
   OverlayState,
   ProcessResult,
@@ -90,6 +91,7 @@ export interface Api {
   interruptedMeetings: () => Promise<string[]>
   onShowMeeting: Listen<[id: string]>
   listMeetings: () => Promise<MeetingInfo[]>
+  searchMeetings: (query: string) => Promise<MeetingSearchHits[]>
   readMeeting: (id: string) => Promise<MeetingDetails>
   toggleTask: (id: string, index: number, done: boolean) => Promise<void>
   renameMeeting: (id: string, title: string) => Promise<void>
@@ -98,6 +100,8 @@ export interface Api {
   setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>
   onMeetingMenuAction: Listen<[id: string, action: MeetingMenuAction]>
   openMeeting: (id: string) => Promise<string>
+  /** Answers where the PDF was saved, or null when the user closed the dialog without choosing. */
+  exportMeetingPdf: (id: string) => Promise<string | null>
   getSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<void>
   settingsProblems: () => Promise<SettingsProblem[]>

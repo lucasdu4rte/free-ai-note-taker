@@ -1,14 +1,16 @@
 import { t } from '../../../shared/i18n.ts'
 import { $, api, withLoading } from '../dom.ts'
-import { formatWhen, titleOf } from '../format.ts'
+import { errorText, formatWhen, titleOf } from '../format.ts'
 import { runs, selectedMeeting, state } from '../state.ts'
-import { renderSummary, renderTab, renderTranscript } from './content.ts'
+import { renderSummary, renderTab, renderTranscript, showMeetingSpot } from './content.ts'
+import type { MeetingSpot } from './content.ts'
 import { refreshList, renderList } from './list.ts'
 import { renderSteps } from './processing.ts'
 import { shown } from './shown-meeting.ts'
+import { flashMeetingStatus } from './status.ts'
 import { renderMeetingSummaryLanguage } from './summary-language.ts'
 
-export async function showMeeting(id: string) {
+export async function showMeeting(id: string, spot?: MeetingSpot) {
   const meeting = state.meetings.find((m) => m.id === id)
   if (!meeting) return
   state.selectedId = id
@@ -17,6 +19,7 @@ export async function showMeeting(id: string) {
   shown.transcriptText = transcript
   shown.doneSteps = done
   shown.summaryLanguage = summaryLanguage
+  shown.hasAudio = Boolean(audioUrl)
   $('#meeting').hidden = false
   $('#title').textContent = titleOf(meeting)
   $('#meta').textContent = `${formatWhen(id)} · ${meeting.minutes} min`
@@ -26,6 +29,7 @@ export async function showMeeting(id: string) {
   renderSummary(id, summary)
   renderTranscript(transcript)
   renderTab()
+  if (spot) showMeetingSpot(spot)
   renderList()
 }
 
@@ -45,6 +49,18 @@ export async function toggleLock(id: string) {
   if (id === state.selectedId) renderSteps()
 }
 
+const PDF_STATUS_MS = 8000
+
+async function exportPdf() {
+  if (!state.selectedId) return
+  try {
+    const savedAt = await api.exportMeetingPdf(state.selectedId)
+    if (savedAt) flashMeetingStatus(t('pdf.saved', { path: savedAt }), PDF_STATUS_MS)
+  } catch (error) {
+    flashMeetingStatus(t('pdf.failed', { error: errorText(error) }), PDF_STATUS_MS)
+  }
+}
+
 export function initMeetingDetail() {
   $('#title').onkeydown = (event) => {
     if (event.key === 'Enter') event.preventDefault()
@@ -58,6 +74,7 @@ export function initMeetingDetail() {
     await refreshList()
     $('#title').textContent = titleOf(selectedMeeting()!)
   }
+  $('#export-pdf').onclick = () => withLoading($<HTMLButtonElement>('#export-pdf'), exportPdf)
   $('#open-folder').onclick = () => api.openMeeting(state.selectedId!)
   $('#lock').onclick = () => toggleLock(state.selectedId!)
   $('#delete').onclick = () =>

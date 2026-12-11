@@ -6,6 +6,7 @@ import { t } from '../../shared/i18n.ts'
 import { toggleTask } from '../../shared/notes.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
+import { exportMeetingPdf } from './meeting-pdf.ts'
 import { meetingDir, modelsDir, notesDir } from './paths.ts'
 import { interruptedMeetings, notifyProcessingEnded, whileProcessing } from './processing-runs.ts'
 import { recordingId } from './recording.ts'
@@ -66,6 +67,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
     return meetingLibrary.list()
   })
 
+  ipcMain.handle('meetings:search', (_event, query: string) => meetingLibrary.searchLines(String(query)))
+
   ipcMain.on('meeting:menu', (event, id: string, canDelete: boolean, locked: boolean) => {
     const choose = (action: MeetingMenuAction) => () => event.sender.send('meeting:menu-action', id, action)
     Menu.buildFromTemplate([
@@ -84,6 +87,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
     }
   })
+
+  ipcMain.handle('meeting:export-pdf', (_event, id: string) => exportMeetingPdf(id))
 
   ipcMain.handle(
     'meeting:summary-language',

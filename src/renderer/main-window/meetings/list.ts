@@ -1,13 +1,23 @@
 import { t } from '../../../shared/i18n.ts'
-import type { MeetingInfo } from '../../../shared/types.ts'
+import { parseSummary, parseTranscript } from '../../../shared/notes.ts'
+import { excerptAround, matchRanges } from '../../../shared/search.ts'
+import type { MeetingInfo, MeetingSearchHit } from '../../../shared/types.ts'
 import { $, api, el } from '../dom.ts'
-import { formatWhen, stepLabel, titleOf } from '../format.ts'
+import { countText, formatWhen, stepLabel, titleOf } from '../format.ts'
 import { isProcessing, runs, state } from '../state.ts'
+import type { MeetingSpot } from './content.ts'
 import { lockIcon } from './lock.ts'
+import { currentSearch, initSearch, refreshSearch } from './search.ts'
+import type { ShownSearch } from './search.ts'
 
 interface ListHooks {
-  openMeeting: (id: string) => void
+  openMeeting: (id: string, spot?: MeetingSpot) => void
 }
+
+type RowText = (Node | string)[]
+
+const MAX_HITS_SHOWN = 3
+const HIT_CONTEXT_CHARS = 30
 
 let openMeeting: ListHooks['openMeeting'] = () => {}
 
@@ -25,42 +35,106 @@ function previewOf(meeting: MeetingInfo) {
 export async function refreshList() {
   state.meetings = await api.listMeetings()
   renderList()
+  refreshSearch()
+}
+
+function meetingRow(meeting: MeetingInfo, title: RowText, details: Node[], open: () => void) {
+  const row = el(
+    'button',
+    {
+      className: meeting.id === state.selectedId ? 'row on' : 'row',
+      onclick: open,
+      oncontextmenu: () => api.meetingMenu(meeting.id, !isProcessing(meeting.id), meeting.locked),
+    },
+    el('span', { className: dotClass(meeting), ariaHidden: 'true' }),
+    el(
+      'span',
+      { className: 'row-body' },
+      el('span', { className: 'row-title' }, ...title, meeting.locked ? lockIcon() : undefined),
+      el('span', { className: 'row-meta', textContent: `${formatWhen(meeting.id)} · ${meeting.minutes} min` }),
+      ...details,
+    ),
+  )
+  if (meeting.id === state.selectedId) row.setAttribute('aria-current', 'true')
+  return row
+}
+
+function highlighted(text: string, query: string): RowText {
+  const pieces: RowText = []
+  let rest = 0
+  for (const { start, end } of matchRanges(text, query)) {
+    pieces.push(text.slice(rest, start), el('mark', { textContent: text.slice(start, end) }))
+    rest = end
+  }
+  return [...pieces, text.slice(rest)]
+}
+
+// A line of the summary as the summary tab shows it: without the Markdown marks around it.
+function summaryLineText(line: string) {
+  const { title, sections } = parseSummary(line)
+  return title || sections[0]?.heading || sections[0]?.items[0]?.text || line
+}
+
+function hitRow(hit: MeetingSearchHit, query: string) {
+  if (hit.source !== 'transcript') return el('span', { className: 'row-hit' }, ...highlighted(excerptAround(summaryLineText(hit.text), query, HIT_CONTEXT_CHARS), query))
+  const [line = { time: '', text: hit.text }] = parseTranscript(hit.text)
+  return el('span', { className: 'row-hit' }, line.time ? el('time', { textContent: line.time }) : undefined, ...highlighted(excerptAround(line.text, query, HIT_CONTEXT_CHARS), query))
+}
+
+// The summary is what opens first, so only a match that exists nowhere but in the transcript takes the reader there.
+function spotOf(hits: MeetingSearchHit[]): MeetingSpot | undefined {
+  if (hits.some((hit) => hit.source === 'summary')) return { tab: 'summary' }
+  const spoken = hits.find((hit) => hit.source === 'transcript')
+  return spoken && { tab: 'transcript', line: spoken.line }
+}
+
+function resultRow(meeting: MeetingInfo, hits: MeetingSearchHit[], query: string) {
+  const title = titleOf(meeting)
+  // The title is already on the row, so it is not repeated as a line found in the summary.
+  const lines = hits.filter((hit) => hit.source !== 'title' && summaryLineText(hit.text) !== title)
+  const details = lines.slice(0, MAX_HITS_SHOWN).map((hit) => hitRow(hit, query))
+  return meetingRow(meeting, highlighted(title, query), details, () => openMeeting(meeting.id, spotOf(hits)))
+}
+
+function announce(text: string) {
+  if ($('#search-status').textContent !== text) $('#search-status').textContent = text
+}
+
+function renderSearch({ query, results, error }: ShownSearch) {
+  const found = results.flatMap(({ id, hits }) => {
+    const meeting = state.meetings.find((each) => each.id === id)
+    return meeting ? [resultRow(meeting, hits, query)] : []
+  })
+  if (found.length) {
+    announce(countText('search.found', found.length))
+    $('#meetings').replaceChildren(...found)
+    return
+  }
+  const nothing = error ? t('search.failed', { error }) : t('list.noMatch', { query })
+  announce(nothing)
+  $('#meetings').replaceChildren(el('p', { className: 'empty', textContent: nothing }))
 }
 
 export function renderList() {
-  const query = $<HTMLInputElement>('#search').value.trim().toLowerCase()
-  const visible = state.meetings.filter((m) => `${titleOf(m)} ${m.preview}`.toLowerCase().includes(query))
   $('#count').textContent = String(state.meetings.length || '')
   $('#no-meeting').hidden = Boolean(state.selectedId)
-  if (!visible.length) {
-    $('#meetings').replaceChildren(el('p', { className: 'empty', textContent: t(query ? 'list.noMatch' : 'list.empty') }))
+  const search = currentSearch()
+  if (search) return renderSearch(search)
+  announce('')
+  if (!state.meetings.length) {
+    $('#meetings').replaceChildren(el('p', { className: 'empty', textContent: t('list.empty') }))
     return
   }
-  $('#meetings').replaceChildren(
-    ...visible.map((meeting) => {
-      const row = el(
-        'button',
-        {
-          className: meeting.id === state.selectedId ? 'row on' : 'row',
-          onclick: () => openMeeting(meeting.id),
-          oncontextmenu: () => api.meetingMenu(meeting.id, !isProcessing(meeting.id), meeting.locked),
-        },
-        el('span', { className: dotClass(meeting), ariaHidden: 'true' }),
-        el(
-          'span',
-          { className: 'row-body' },
-          el('span', { className: 'row-title', textContent: titleOf(meeting) }, meeting.locked ? lockIcon() : undefined),
-          el('span', { className: 'row-meta', textContent: `${formatWhen(meeting.id)} · ${meeting.minutes} min` }),
-          el('span', { className: 'row-preview', textContent: previewOf(meeting) }),
-        ),
-      )
-      if (meeting.id === state.selectedId) row.setAttribute('aria-current', 'true')
-      return row
-    }),
-  )
+  const rows = state.meetings.map((meeting) => meetingRow(meeting, [titleOf(meeting)], [el('span', { className: 'row-preview', textContent: previewOf(meeting) })], () => openMeeting(meeting.id)))
+  $('#meetings').replaceChildren(...rows)
+}
+
+function showListOrResults() {
+  renderList()
+  if (!currentSearch()) $('#meetings').querySelector('.row.on')?.scrollIntoView({ block: 'nearest' })
 }
 
 export function initMeetingList(hooks: ListHooks) {
   openMeeting = hooks.openMeeting
-  $('#search').oninput = renderList
+  initSearch(showListOrResults)
 }

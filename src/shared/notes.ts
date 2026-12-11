@@ -48,7 +48,8 @@ export function stepStates(done: Step[], run?: StepRun): StepState[] {
   })
 }
 
-export function parseSummary(markdown = '') {
+// `inline` turns the text of each item into what the caller shows; by default the bold markers are dropped.
+export function parseSummary(markdown = '', inline: (text: string) => string = plain) {
   const lines = markdown.split('\n')
   let title = ''
   const sections: SummarySection[] = []
@@ -63,17 +64,17 @@ export function parseSummary(markdown = '') {
     }
     if (!line.trim()) return
     if (!sections.length) sections.push({ heading: '', items: [] })
-    sections.at(-1)!.items.push({ ...parseItem(line), index })
+    sections.at(-1)!.items.push({ ...parseItem(line, inline), index })
   })
   return { title, sections }
 }
 
-function parseItem(line: string): SummaryItem {
+function parseItem(line: string, inline: (text: string) => string): SummaryItem {
   const task = line.match(/^\s*[-*] \[([ xX])\] (.*)$/)
-  if (task) return { kind: 'task', done: task[1] !== ' ', text: plain(task[2] ?? '') }
+  if (task) return { kind: 'task', done: task[1] !== ' ', text: inline(task[2] ?? '') }
   const bullet = line.match(/^\s*(?:[-*]|\d+\.) (.*)$/)
-  if (bullet) return { kind: 'bullet', text: plain(bullet[1] ?? '') }
-  return { kind: 'text', text: plain(line.trim()) }
+  if (bullet) return { kind: 'bullet', text: inline(bullet[1] ?? '') }
+  return { kind: 'text', text: inline(line.trim()) }
 }
 
 const plain = (text: string) => text.replace(/\*\*(.+?)\*\*/g, '$1')
@@ -98,6 +99,47 @@ export function parseTranscript(text = ''): TranscriptLine[] {
       return match ? { time: match[1] ?? '', text: match[2] ?? '' } : { time: '', text: line.trim() }
     })
 }
+
+const TIME_MARK = /^(?:(\d+):)?(\d{1,3}):([0-5]\d)$/
+const TIME_MARK_IN_TEXT = /\[((?:\d+:)?\d{1,3}:[0-5]\d)\]/g
+
+/** How many seconds into the recording a mark like `12:34` or `1:02:05` is; undefined when the text is not a time. */
+export function timeMarkSeconds(time: string) {
+  const match = time.match(TIME_MARK)
+  if (!match) return undefined
+  const [hours = 0, minutes = 0, seconds = 0] = [match[1] ?? '0', match[2], match[3]].map(Number)
+  return hours * 3600 + minutes * 60 + seconds
+}
+
+/** A sentence cut at its `[mm:ss]` marks: the parts with `seconds` are the marks, without the brackets. */
+export interface TextPart {
+  text: string
+  seconds?: number
+}
+
+export function splitTimeMarks(text: string): TextPart[] {
+  const parts: TextPart[] = []
+  let rest = 0
+  for (const mark of text.matchAll(TIME_MARK_IN_TEXT)) {
+    if (mark.index > rest) parts.push({ text: text.slice(rest, mark.index) })
+    parts.push({ text: mark[1] ?? '', seconds: timeMarkSeconds(mark[1] ?? '') })
+    rest = mark.index + mark[0].length
+  }
+  if (rest < text.length) parts.push({ text: text.slice(rest) })
+  return parts
+}
+
+/** The line being spoken at `seconds`: the last one that had started by then, or -1 before the first. A line without a time mark is never it. */
+export function lineAtTime(starts: (number | undefined)[], seconds: number) {
+  return starts.findLastIndex((start) => start !== undefined && start <= seconds)
+}
+
+// parseTranscript gives no row to a blank line, so a line number of the file is not the number of its row.
+export const transcriptRowOfLine = (text: string, line: number) =>
+  text
+    .split('\n')
+    .slice(0, line)
+    .filter((each) => each.trim()).length
 
 const MAC_SYMBOLS: Record<string, string> = { CommandOrControl: '⌘', Alt: '⌥', Shift: '⇧' }
 
