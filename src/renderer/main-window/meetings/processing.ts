@@ -117,5 +117,6 @@ function stepRow(id: string, step: Step, stepState: StepState, run: StepRun | un
 export function initProcessing(hooks: ProcessingHooks) {
   reopenMeeting = hooks.reopenMeeting
   $('#process').onclick = () => processMeeting(state.selectedId!, 'clean')
-  api.onMeetingProgress((id, step, detail) => setRun(id, { step, detail }))
+  // A report can arrive after the answer that ended its run, and would bring a finished or failed step back as running.
+  api.onMeetingProgress((id, step, detail) => isProcessing(id) && setRun(id, { step, detail }))
 }
