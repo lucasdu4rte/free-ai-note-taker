@@ -36,7 +36,7 @@ export async function startRecording(attempt: StartAttempt) {
   const recorder = new AudioWorkletNode(context, 'recorder', { channelCount: 1, channelCountMode: 'explicit' })
   const sources = connectSources(context, streams, recorder)
   recorder.connect(context.destination)
-  const id = await api.startRecording()
+  const id = await startInMainProcess(context, streams)
   if (attempt.cancelled) {
     await releaseAudio(context, streams)
     // No audio reached the file yet, so the main process discards this meeting as too short.
@@ -49,6 +49,16 @@ export async function startRecording(attempt: StartAttempt) {
   warnIfMicIsSilent(started)
   warnIfSystemAudioIsBlocked(streams)
   return started
+}
+
+// The main process can refuse (a disk too full to record), and the devices opened for the recording must not stay in use.
+async function startInMainProcess(context: AudioContext, streams: MediaStream[]) {
+  try {
+    return await api.startRecording()
+  } catch (error) {
+    await releaseAudio(context, streams)
+    throw error
+  }
 }
 
 // Without the System Audio Recording permission macOS still hands out a track, but an ended one that never plays.

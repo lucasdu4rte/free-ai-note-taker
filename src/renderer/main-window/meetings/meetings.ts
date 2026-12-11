@@ -4,7 +4,7 @@ import { state } from '../state.ts'
 import { initMeetingContent } from './content.ts'
 import { initMeetingDetail, showMeeting, toggleLock } from './detail.ts'
 import { initMeetingList, refreshList } from './list.ts'
-import { initProcessing, processMeeting } from './processing.ts'
+import { initProcessing, processMeeting, resumeInterruptedMeetings } from './processing.ts'
 import { initMeetingSummaryLanguage } from './summary-language.ts'
 
 export function initMeetings() {
@@ -20,11 +20,17 @@ export function initMeetings() {
     $('#title').focus()
     getSelection()!.selectAllChildren($('#title'))
   })
+  api.onShowMeeting(async (id) => {
+    showView('meetings')
+    await refreshList()
+    await showMeeting(id)
+  })
 }
 
 export async function loadMeetings() {
   await refreshList()
   if (state.meetings.length) await showMeeting(state.meetings[0].id)
+  await resumeInterruptedMeetings()
 }
 
 export async function processRecordedMeeting(id: string) {

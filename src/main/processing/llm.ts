@@ -1,4 +1,5 @@
 import { completeWithClaude, listClaudeModels } from './anthropic.ts'
+import { isAcceptableReview } from './review-check.ts'
 import { isContentLanguage, languageName, t } from '../../shared/i18n.ts'
 import type { LlmConfig, ModelListRequest, SettingsSection, TranscriptionConfig } from '../../shared/types.ts'
 
@@ -17,10 +18,11 @@ export type TranscriptionRequestConfig = TranscriptionConfig & RequestLimits
 /** Asks the services in line, as returned by `completeWithFallback`. `label` is the status shown while waiting. */
 export type Complete = (system: string, text: string, label: string, onStatus?: OnStatus) => Promise<string>
 
-/** Blocks reviewed by an earlier run, and where the ones reviewed by this run are kept. */
+/** Blocks reviewed by an earlier run, and where the ones reviewed by this run are kept. `unrevised` lists the blocks left as the raw text. */
 export interface ReviewedBlocks {
   blocks: string[]
-  store: (blocks: string[]) => void
+  unrevised?: number[]
+  store: (blocks: string[], unrevised: number[]) => void
 }
 
 /** An error for an HTTP answer that was not ok. A failure with no answer at all (timeout, dropped connection) is not one. */
@@ -58,8 +60,12 @@ interface GeminiModelEntry {
 
 const CLEANUP_PROMPT = `Você recebe um trecho de transcrição automática de uma reunião, com marcações de tempo [mm:ss].
 Corrija pontuação, maiúsculas, palavras reconhecidas errado (pelo contexto) e remova vícios de linguagem e repetições.
-Não resuma, não acrescente nada e não mude o sentido. Mantenha as marcações de tempo e o idioma original.
+Não resuma, não acrescente nada e não mude o sentido. Mantenha todas as linhas, cada uma com a sua marcação de tempo, e o idioma original.
 Responda apenas com o texto corrigido.`
+
+// Sent when the first answer lost time marks or too much text.
+const CLEANUP_RETRY_PROMPT = `${CLEANUP_PROMPT}
+Atenção: devolva o trecho inteiro, linha por linha, cada linha começando com a mesma marcação de tempo do original. Não junte, não apague e não encurte linhas.`
 
 const summaryLanguageInstruction = (language: string) => (isContentLanguage(language) ? `em ${languageName(language, 'pt-BR')}` : 'no idioma da reunião')
 
@@ -107,15 +113,31 @@ const GROQ_NON_CHAT = /whisper|transcribe|tts|guard|embed|orpheus/i
 
 const NOTHING_REVIEWED: ReviewedBlocks = { blocks: [], store: () => {} }
 
+const keptRawStatus = (count: number) => t(count === 1 ? 'status.keptRaw.one' : 'status.keptRaw.many', { n: count })
+
 // Every reviewed block goes to `reviewed.store`, so a run that stops halfway is resumed instead of paid for again.
+// A block the AI cut short, summarized or answered with something else stays as the raw text, so nothing said is lost.
 export async function cleanTranscript(transcript: string, complete: Complete, onStatus?: OnStatus, reviewed = NOTHING_REVIEWED) {
   const blocks = splitIntoBlocks(transcript, CLEANUP_BLOCK_CHARS)
   const cleaned = reviewed.blocks.slice(0, blocks.length)
+  const unrevised = (reviewed.unrevised ?? []).filter((index) => index < cleaned.length)
   for (let i = cleaned.length; i < blocks.length; i++) {
-    cleaned.push(await complete(CLEANUP_PROMPT, blocks[i], t('status.cleaning', { i: i + 1, n: blocks.length }), onStatus))
-    reviewed.store(cleaned)
+    const position = { i: i + 1, n: blocks.length }
+    const keptSoFar = unrevised.length ? ` · ${keptRawStatus(unrevised.length)}` : ''
+    const review = await reviewBlock(blocks[i], complete, [`${t('status.cleaning', position)}${keptSoFar}`, `${t('status.cleaningAgain', position)}${keptSoFar}`], onStatus)
+    if (review === undefined) unrevised.push(i)
+    cleaned.push(review ?? blocks[i])
+    reviewed.store(cleaned, unrevised)
   }
+  if (unrevised.length) onStatus?.(keptRawStatus(unrevised.length))
   return cleaned.join('\n')
+}
+
+async function reviewBlock(block: string, complete: Complete, [label, retryLabel]: [string, string], onStatus?: OnStatus) {
+  const review = await complete(CLEANUP_PROMPT, block, label, onStatus)
+  if (isAcceptableReview(block, review)) return review
+  const secondReview = await complete(CLEANUP_RETRY_PROMPT, block, retryLabel, onStatus)
+  return isAcceptableReview(block, secondReview) ? secondReview : undefined
 }
 
 // language '' writes the summary in the language spoken in the meeting.

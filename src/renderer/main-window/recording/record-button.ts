@@ -1,5 +1,8 @@
 import { t } from '../../../shared/i18n.ts'
+import type { RecordingStopReason } from '../../../shared/types.ts'
+import { showAppNotice } from '../app-notices.ts'
 import { $, api } from '../dom.ts'
+import { errorText } from '../format.ts'
 import { isProcessing, runs, state } from '../state.ts'
 import type { Recording } from '../state.ts'
 import { StartCancelled, applyMicMute, followDefaultAudioDevices, releaseAudio, startRecording } from './capture.ts'
@@ -12,6 +15,7 @@ interface RecordingHooks {
 
 const SHORT_RECORDING_NOTICE_MS = 4000
 const DEVICE_SETTLE_MS = 800
+const STOP_REASON_NOTICES: Record<RecordingStopReason, string> = { 'disk-full': 'recording.stoppedDiskFull', 'write-failed': 'recording.stoppedWriteFailed' }
 
 let starting: StartAttempt | undefined
 let pendingStart: Promise<Recording> | undefined
@@ -31,7 +35,7 @@ async function toggleRecording() {
   try {
     await stopRecording()
   } catch (error) {
-    alert(t('alert.saveRecording', { error: (error as Error).message }))
+    alert(t('alert.saveRecording', { error: errorText(error) }))
   } finally {
     toggling = false
     $('#record').classList.remove('loading')
@@ -51,11 +55,18 @@ async function startWithFeedback() {
     pendingStart = startRecording(attempt)
     state.recording = await pendingStart
   } catch (error) {
-    if (!(error instanceof StartCancelled)) alert(t('alert.record', { error: (error as Error).message }))
+    if (!(error instanceof StartCancelled)) alert(t('alert.record', { error: errorText(error) }))
   } finally {
     if (starting === attempt) starting = undefined
     renderRecordState()
   }
+}
+
+// The main process asks for the stop when it cannot keep writing the audio. A plain toggle would start a recording if none were running.
+async function stopOnRequest(reason: RecordingStopReason) {
+  if (!state.recording || starting || toggling) return
+  showAppNotice(t(STOP_REASON_NOTICES[reason]))
+  await toggleRecording()
 }
 
 function cancelStarting() {
@@ -111,6 +122,7 @@ export function initRecording(hooks: RecordingHooks) {
   onRecorded = hooks.onRecorded
   $('#record').onclick = toggleRecording
   api.onToggleRecording(toggleRecording)
+  api.onStopRecording(stopOnRequest)
   // Only the mic track is disabled, so the PC audio keeps being recorded while the mic is muted.
   api.onMicMuted((muted) => {
     if (!state.recording) return

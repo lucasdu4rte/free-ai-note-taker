@@ -8,6 +8,7 @@ import { initPreferences, loadPreferences } from './preferences.ts'
 import { initAudioDevices, refreshAudioDevices } from './recording/devices.ts'
 import { initRecording } from './recording/record-button.ts'
 import { showSaveState } from './save-state.ts'
+import { loadSettingsProblems } from './settings/problems.ts'
 import { initSettings, loadSettings } from './settings/settings.ts'
 import { initShortcut, loadShortcut } from './shortcut.ts'
 import { initUiLanguage, loadUiLanguage } from './ui-language.ts'
@@ -34,6 +35,7 @@ const WIRING: StartupStep[] = [
 
 const LOADING: StartupStep[] = [
   ['the settings', loadSettings],
+  ['the settings warnings', loadSettingsProblems],
   ['the shortcut', loadShortcut],
   ['the app version', loadAppVersion],
   ['the preferences', loadPreferences],
@@ -43,7 +45,7 @@ const LOADING: StartupStep[] = [
   ['the meetings', loadMeetings],
 ]
 
-// One area failing, such as a settings file that cannot be read, must not keep the meeting list or Record from working.
+// One area failing, such as a preference that cannot be read, must not keep the meeting list or Record from working.
 async function attempt(what: string, run: () => unknown) {
   try {
     await run()

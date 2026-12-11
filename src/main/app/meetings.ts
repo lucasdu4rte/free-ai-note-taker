@@ -7,6 +7,7 @@ import { toggleTask } from '../../shared/notes.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
 import { meetingDir, modelsDir, notesDir } from './paths.ts'
+import { interruptedMeetings, notifyProcessingEnded, whileProcessing } from './processing-runs.ts'
 import { recordingId } from './recording.ts'
 import { transcribeInWorker } from './transcribe-in-worker.ts'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -38,15 +39,18 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
   ipcMain.handle('meeting:process', async (event, id: string, from: Step) => {
     // Processing the WAV still being written would cache a partial raw transcript for the real run after Parar.
     if (id === recordingId()) throw new Error(t('error.stopBeforeProcessing'))
-    const report = (step: Step, detail?: string) => event.sender.send('meeting:progress', id, step, detail)
+    // The transcription keeps reporting while the app closes, after the window is gone.
+    const report = (step: Step, detail?: string) => event.sender.isDestroyed() || event.sender.send('meeting:progress', id, step, detail)
     const controller = new AbortController()
     processing.set(id, controller)
     try {
-      await processMeeting(meetingDir(id), await loadSettings(), modelsDir(), report, from, transcribeInWorker, controller.signal)
+      await whileProcessing(meetingDir(id), async () => processMeeting(meetingDir(id), await loadSettings(), modelsDir(), report, from, transcribeInWorker, controller.signal))
       requestBackup()
+      notifyProcessingEnded(id, 'done')
       return { cancelled: false }
     } catch (error) {
       if (controller.signal.aborted) return { cancelled: true }
+      notifyProcessingEnded(id, 'failed')
       throw error
     } finally {
       if (processing.get(id) === controller) processing.delete(id)
@@ -54,6 +58,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
   })
 
   ipcMain.on('meeting:cancel', (_event, id: string) => processing.get(id)?.abort())
+
+  ipcMain.handle('meetings:interrupted', () => interruptedMeetings(meetingsInUse()))
 
   ipcMain.handle('meetings:list', () => {
     fs.mkdirSync(notesDir(), { recursive: true })

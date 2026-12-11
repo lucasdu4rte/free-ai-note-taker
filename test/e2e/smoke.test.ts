@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
+import type { AddressInfo } from 'node:net'
 import { _electron as electron } from 'playwright-core'
 import type { ElectronApplication, Page } from 'playwright-core'
 
@@ -99,30 +101,179 @@ test('runs without script errors', () => {
   assert.deepEqual(pageErrors, [])
 })
 
-test('still lists the meetings and readies Record when the settings cannot be read', async () => {
-  const brokenHome = homeWithOneMeeting()
-  fs.mkdirSync(path.join(brokenHome, 'userData'), { recursive: true })
-  fs.writeFileSync(path.join(brokenHome, 'userData', 'settings.json'), '{ not json')
-  const brokenApp = await launch(brokenHome)
+async function launchedIn(folder: string, check: (window: Page, startupErrors: string[]) => Promise<void>) {
+  const launched = await launch(folder)
   try {
-    const window = await mainWindow(brokenApp)
+    const window = await mainWindow(launched)
     const startupErrors: string[] = []
     collectErrors(window, startupErrors)
     // The first load may have reported its errors before anyone listened, so the window starts over.
     await window.reload()
-    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
-    await window.locator('#meeting').waitFor({ state: 'visible' })
-    assert.equal(await window.locator('#title').textContent(), MEETING_TITLE)
-    assert.equal(await window.evaluate("typeof document.querySelector('#record').onclick"), 'function')
-    assert.notEqual(await window.locator('#record-label').textContent(), '')
-    assert.match((await window.locator('#app-version').textContent()) ?? '', /\d+\.\d+\.\d+/)
-    assert.notEqual(await window.locator('#shortcut-setting').textContent(), '')
-    assert.equal(await window.locator('#transcription-list .provider').count(), 0)
-    assert.match((await window.locator('#save-state').textContent()) ?? '', /^✗ /)
-    assert.equal(startupErrors.length, 1)
-    assert.match(startupErrors.join(), /^Could not load the settings:/)
+    await check(window, startupErrors)
+  } finally {
+    await launched.close()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+async function showsTheMeetingAndReadiesRecord(window: Page) {
+  await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+  await window.locator('#meeting').waitFor({ state: 'visible' })
+  assert.equal(await window.locator('#title').textContent(), MEETING_TITLE)
+  assert.equal(await window.evaluate("typeof document.querySelector('#record').onclick"), 'function')
+  assert.notEqual(await window.locator('#record-label').textContent(), '')
+}
+
+test('starts with the default settings, says so and keeps the damaged file when the settings cannot be read', async () => {
+  const brokenHome = homeWithOneMeeting()
+  const userData = path.join(brokenHome, 'userData')
+  fs.mkdirSync(userData, { recursive: true })
+  fs.writeFileSync(path.join(userData, 'settings.json'), '{ not json')
+  const brokenApp = await launch(brokenHome)
+  try {
+    const window = await mainWindow(brokenApp)
+    await showsTheMeetingAndReadiesRecord(window)
+    const keptFiles = fs.readdirSync(userData).filter((name) => /^settings\.damaged-.+\.json$/.test(name))
+    assert.equal(keptFiles.length, 1)
+    assert.equal(fs.readFileSync(path.join(userData, keptFiles[0]), 'utf8'), '{ not json')
+    assert.equal(await window.locator('#app-notices .notice').count(), 1)
+    assert.ok((await window.locator('#app-notices .notice').textContent())?.includes(keptFiles[0]))
+    assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
+    assert.ok((await window.locator('#llm-list .provider.on').count()) > 0)
+
+    await window.locator('#app-notices .notice button').click()
+    assert.equal(await window.locator('#app-notices').isHidden(), true)
+
+    const errorsAfterReload: string[] = []
+    collectErrors(window, errorsAfterReload)
+    await window.reload()
+    await showsTheMeetingAndReadiesRecord(window)
+    assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
+    assert.equal(await window.locator('#app-notices .notice').count(), 0)
+    assert.deepEqual(errorsAfterReload, [])
   } finally {
     await brokenApp.close()
     fs.rmSync(brokenHome, { recursive: true, force: true })
+  }
+})
+
+test('still lists the meetings and readies Record when one area of the window cannot load', async () => {
+  const brokenHome = homeWithOneMeeting()
+  // A folder where the app expects a file: reading that preference fails, whatever the system.
+  fs.mkdirSync(path.join(brokenHome, 'userData', 'overlay-opacity.txt'), { recursive: true })
+  await launchedIn(brokenHome, async (window, startupErrors) => {
+    await showsTheMeetingAndReadiesRecord(window)
+    assert.match((await window.locator('#app-version').textContent()) ?? '', /\d+\.\d+\.\d+/)
+    assert.notEqual(await window.locator('#shortcut-setting').textContent(), '')
+    assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
+    assert.match((await window.locator('#save-state').textContent()) ?? '', /^✗ /)
+    assert.equal(startupErrors.length, 1)
+    assert.match(startupErrors.join(), /^Could not load the preferences:/)
+  })
+})
+
+const INTERRUPTED_ID = '2026-01-16 10-00-00'
+const INTERRUPTED_TWICE_ID = '2026-01-17 10-00-00'
+const RESUMED_TITLE = 'Retomada depois de fechar o app'
+const PROCESSING_MARK = 'processando.json'
+
+const meetingDirIn = (folder: string, id: string) => path.join(folder, 'documents', 'Free AI Note Taker', id)
+
+function seedTranscribedMeeting(folder: string, id: string) {
+  fs.mkdirSync(meetingDirIn(folder, id), { recursive: true })
+  fs.writeFileSync(path.join(meetingDirIn(folder, id), 'transcricao-bruta.md'), TRANSCRIPT)
+}
+
+// Stands in for an OpenAI-compatible service: hands the transcript back as its review and a fixed summary for everything
+// else. While `silent`, it takes the requests and never answers, like a service that is slow when the app gets closed.
+async function fakeAiService() {
+  const service = { silent: false, requests: [] as string[], url: '', close }
+  const unanswered: http.ServerResponse[] = []
+  const server = http.createServer((request, response) => {
+    // The settings page asks the service which models it has.
+    if (request.method !== 'POST') return response.end(JSON.stringify({ data: [{ id: 'fake' }] }))
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      const { messages } = JSON.parse(body) as { messages: { content: string }[] }
+      const isReview = messages[0].content.includes('transcrição automática')
+      service.requests.push(isReview ? 'review' : 'summary')
+      if (service.silent) return unanswered.push(response)
+      response.end(JSON.stringify({ choices: [{ message: { content: isReview ? messages[1].content : `# ${RESUMED_TITLE}\n\n## Resumo\n\n- Retomada.\n` } }] }))
+    })
+  })
+  function close() {
+    server.closeAllConnections()
+    server.close()
+  }
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  service.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return service
+}
+
+async function waitUntil(isTrue: () => boolean, what: string) {
+  for (let waited = 0; waited < 15_000; waited += 100) {
+    if (isTrue()) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.fail(`Timed out waiting for ${what}`)
+}
+
+test('picks up on the next start a meeting whose processing was cut short by closing the app', async () => {
+  const ai = await fakeAiService()
+  const interruptedHome = homeWithOneMeeting()
+  const fileOf = (id: string, name: string) => path.join(meetingDirIn(interruptedHome, id), name)
+  const hasMark = (id: string) => fs.existsSync(fileOf(id, PROCESSING_MARK))
+  seedTranscribedMeeting(interruptedHome, INTERRUPTED_ID)
+  fs.mkdirSync(path.join(interruptedHome, 'userData'), { recursive: true })
+  fs.writeFileSync(
+    path.join(interruptedHome, 'userData', 'settings.json'),
+    JSON.stringify({ transcription: { provider: 'local' }, llm: { provider: 'custom', baseURL: ai.url, model: 'fake', apiKey: '' } }),
+  )
+  try {
+    ai.silent = true
+    const closedMidway = await launch(interruptedHome)
+    try {
+      const window = await mainWindow(closedMidway)
+      await window.locator('#meetings .row').filter({ hasNotText: MEETING_TITLE }).click()
+      await window.locator('#steps button').click()
+      await waitUntil(() => ai.requests.length > 0, 'the review to reach the service')
+      assert.equal(hasMark(INTERRUPTED_ID), true)
+    } finally {
+      await closedMidway.close()
+    }
+    assert.equal(hasMark(INTERRUPTED_ID), true)
+    assert.equal(fs.existsSync(fileOf(INTERRUPTED_ID, 'transcricao.md')), false)
+
+    // Marks with nothing to resume: a meeting that is already complete, and one that was cut short twice in a row.
+    fs.writeFileSync(fileOf(MEETING_ID, PROCESSING_MARK), '{"resumed":false}')
+    seedTranscribedMeeting(interruptedHome, INTERRUPTED_TWICE_ID)
+    fs.writeFileSync(fileOf(INTERRUPTED_TWICE_ID, PROCESSING_MARK), '{"resumed":true}')
+    ai.silent = false
+    ai.requests.length = 0
+    const nextStart = await launch(interruptedHome)
+    try {
+      const window = await mainWindow(nextStart)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await window.locator('#meetings').getByText(RESUMED_TITLE).waitFor()
+      await waitUntil(() => !hasMark(INTERRUPTED_ID), 'the resumed meeting to lose its mark')
+
+      assert.equal(fs.readFileSync(fileOf(INTERRUPTED_ID, 'transcricao.md'), 'utf8').trim(), TRANSCRIPT.trim())
+      assert.match(fs.readFileSync(fileOf(INTERRUPTED_ID, 'resumo.md'), 'utf8'), new RegExp(RESUMED_TITLE))
+      assert.deepEqual(ai.requests, ['review', 'summary'])
+      assert.equal(hasMark(MEETING_ID), false)
+      assert.equal(hasMark(INTERRUPTED_TWICE_ID), false)
+      assert.equal(fs.existsSync(fileOf(INTERRUPTED_TWICE_ID, 'transcricao.md')), false)
+      await window.locator('#meetings').getByText(MEETING_TITLE).click()
+      await window.locator('#panel-summary').getByText('Orçamento aprovado para o trimestre.').waitFor()
+      assert.equal(await window.locator('#app-notices .notice').count(), 0)
+      assert.deepEqual(errors, [])
+    } finally {
+      await nextStart.close()
+    }
+  } finally {
+    ai.close()
+    fs.rmSync(interruptedHome, { recursive: true, force: true })
   }
 })

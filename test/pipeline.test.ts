@@ -173,7 +173,7 @@ test('a meeting goes from audio to transcript and summary with cloud providers',
     if (req.url === '/audio/transcriptions') return res.end(JSON.stringify({ text: 'bom dia pessoal' }))
     const { messages } = JSON.parse(body) as ChatRequest
     const isSummary = messages[0].content.includes('atas de reunião')
-    res.end(JSON.stringify({ choices: [{ message: { content: isSummary ? '## Resumo\nReunião curta.' : 'Bom dia, pessoal.' } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { content: isSummary ? '## Resumo\nReunião curta.' : messages[1].content.replace('bom dia pessoal', 'Bom dia, pessoal.') } }] }))
   })
   const dir = tmp()
   fs.copyFileSync(FIXTURE, path.join(dir, FILES.audio))
@@ -183,7 +183,7 @@ test('a meeting goes from audio to transcript and summary with cloud providers',
   await processMeeting(dir, { transcription: provider, llm: provider, llmFallbacks: [] } as unknown as Settings, MODELS_DIR, (step) => reportedSteps.add(step))
 
   assert.match(fs.readFileSync(path.join(dir, FILES.rawTranscript), 'utf8'), /^\[00:0\d\] bom dia pessoal$/)
-  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), 'Bom dia, pessoal.')
+  assert.match(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), /^\[00:0\d\] Bom dia, pessoal\.$/)
   assert.equal(fs.readFileSync(path.join(dir, FILES.summary), 'utf8'), '## Resumo\nReunião curta.')
   assert.deepEqual(
     requests.map((r) => r.url),
@@ -203,7 +203,7 @@ test('a failed step can be retried on its own', async () => {
     const isSummary = (JSON.parse(await readBody(req)) as ChatRequest).messages[0].content.includes('atas de reunião')
     calls.push(isSummary ? 'summarize' : 'clean')
     if (isSummary && summaryFails) return res.writeHead(400).end(JSON.stringify({ error: { message: 'high demand' } }))
-    res.end(JSON.stringify({ choices: [{ message: { content: isSummary ? '## Resumo\nNovo.' : 'Bom dia.' } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { content: isSummary ? '## Resumo\nNovo.' : '[00:01] Bom dia.' } }] }))
   })
   const dir = tmp()
   fs.writeFileSync(path.join(dir, FILES.rawTranscript), '[00:01] bom dia')
@@ -381,8 +381,8 @@ test('a failing service hands the rest of the meeting to the reserve', async () 
     res.writeHead(503).end(JSON.stringify({ error: { message: 'high demand' } }))
   })
   const reserve = await fakeApi(async (req, res) => {
-    await readBody(req)
-    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+    const { messages } = JSON.parse(await readBody(req)) as ChatRequest
+    res.end(JSON.stringify({ choices: [{ message: { content: messages[1].content.toUpperCase() } }] }))
   })
   const complete = completeWithFallback([
     { provider: 'custom', baseURL: primary.url, model: 'principal' },
@@ -391,7 +391,7 @@ test('a failing service hands the rest of the meeting to the reserve', async () 
   const statuses: string[] = []
 
   const twoBlocks = `${'a'.repeat(4000)}\n${'b'.repeat(4000)}`
-  assert.equal(await cleanTranscript(twoBlocks, complete, (status) => statuses.push(status)), 'ok\nok')
+  assert.equal(await cleanTranscript(twoBlocks, complete, (status) => statuses.push(status)), twoBlocks.toUpperCase())
 
   assert.equal(primaryCalls, 1)
   assert.deepEqual(statuses, ['Revisando o texto 1/2 · principal', 'Revisando o texto 1/2 · reserva (fallback)', 'Revisando o texto 2/2 · reserva (fallback)'])
@@ -418,10 +418,10 @@ test('when every service fails the error names each one', async () => {
 test('a service that only hiccuped is tried again when the reserves fail too', async () => {
   const calls: string[] = []
   const answer = (res: http.ServerResponse, content: string) => res.end(JSON.stringify({ choices: [{ message: { content } }] }))
-  const primary = await fakeApi((_req, res) => {
+  const primary = await fakeApi(async (req, res) => {
     calls.push('principal')
     if (calls.filter((name) => name === 'principal').length === 1) return res.writeHead(503).end(JSON.stringify({ error: { message: 'high demand' } }))
-    answer(res, 'ok')
+    answer(res, (JSON.parse(await readBody(req)) as ChatRequest).messages[1].content.toUpperCase())
   })
   const noBalance = await fakeApi((_req, res) => {
     calls.push('reserva')
@@ -436,7 +436,7 @@ test('a service that only hiccuped is tried again when the reserves fail too', a
   )
 
   const twoBlocks = `${'a'.repeat(4000)}\n${'b'.repeat(4000)}`
-  assert.equal(await cleanTranscript(twoBlocks, complete, () => {}), 'ok\nok')
+  assert.equal(await cleanTranscript(twoBlocks, complete, () => {}), twoBlocks.toUpperCase())
 
   assert.deepEqual(calls, ['principal', 'reserva', 'principal', 'principal'])
   primary.close()
@@ -448,11 +448,11 @@ test('a review that failed halfway resumes from the blocks already reviewed', as
   const reviewed: string[] = []
   const server = await fakeApi(async (req, res) => {
     const { messages } = JSON.parse(await readBody(req)) as ChatRequest
-    if (messages[0].content.includes('atas de reunião')) return res.end(JSON.stringify({ choices: [{ message: { content: '## Resumo\nOk.' } }] }))
+    if (!messages[0].content.includes('transcrição automática')) return res.end(JSON.stringify({ choices: [{ message: { content: '## Resumo\nOk.' } }] }))
     const block = messages[1].content[0]
     if (block === failOnBlock) return res.writeHead(400).end(JSON.stringify({ error: { message: 'bad request' } }))
     reviewed.push(block)
-    res.end(JSON.stringify({ choices: [{ message: { content: block.toUpperCase() } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { content: messages[1].content.toUpperCase() } }] }))
   })
   const dir = tmp()
   const rawTranscript = ['a', 'b', 'c'].map((letter) => letter.repeat(4000)).join('\n')
@@ -469,7 +469,7 @@ test('a review that failed halfway resumes from the blocks already reviewed', as
   await processMeeting(dir, settings, MODELS_DIR, () => {}, 'clean')
 
   assert.deepEqual(reviewed, ['a', 'b', 'c'])
-  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), 'A\nB\nC')
+  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), rawTranscript.toUpperCase())
   assert.equal(fs.existsSync(path.join(dir, FILES.cleanProgress)), false)
   server.close()
 })
@@ -479,7 +479,7 @@ test('blocks reviewed for an older transcription are not reused', async () => {
   const server = await fakeApi(async (req, res) => {
     const { messages } = JSON.parse(await readBody(req)) as ChatRequest
     reviewed.push(messages[1].content)
-    res.end(JSON.stringify({ choices: [{ message: { content: 'novo' } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { content: '[00:01] novo' } }] }))
   })
   const dir = tmp()
   fs.writeFileSync(path.join(dir, FILES.rawTranscript), '[00:01] bom dia')
@@ -489,7 +489,7 @@ test('blocks reviewed for an older transcription are not reused', async () => {
   await processMeeting(dir, settings, MODELS_DIR, () => {}, 'clean')
 
   assert.equal(reviewed[0], '[00:01] bom dia')
-  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), 'novo')
+  assert.equal(fs.readFileSync(path.join(dir, FILES.transcript), 'utf8'), '[00:01] novo')
   server.close()
 })
 

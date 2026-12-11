@@ -16,9 +16,11 @@ import type {
   ModelListRequest,
   OverlayState,
   ProcessResult,
+  RecordingStopReason,
   RestorableMeeting,
   RestoreResult,
   Settings,
+  SettingsProblem,
   SettingsSection,
   ShortcutResult,
   Step,
@@ -82,8 +84,11 @@ export interface Api {
   sendAudio: (samples: Float32Array) => void
   sendLevel: (level: number) => void
   stopRecording: () => Promise<string | null>
+  onStopRecording: Listen<[reason: RecordingStopReason]>
   processMeeting: (id: string, from: Step) => Promise<ProcessResult>
   cancelProcessing: (id: string) => void
+  interruptedMeetings: () => Promise<string[]>
+  onShowMeeting: Listen<[id: string]>
   listMeetings: () => Promise<MeetingInfo[]>
   readMeeting: (id: string) => Promise<MeetingDetails>
   toggleTask: (id: string, index: number, done: boolean) => Promise<void>
@@ -95,6 +100,7 @@ export interface Api {
   openMeeting: (id: string) => Promise<string>
   getSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<void>
+  settingsProblems: () => Promise<SettingsProblem[]>
   testSettings: (section: SettingsSection, config: TranscriptionConfig | LlmConfig, samples?: Float32Array) => Promise<string>
   listModels: (config: ModelListRequest) => Promise<string[]>
   localModels: () => Promise<Record<string, boolean>>

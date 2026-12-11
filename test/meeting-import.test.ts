@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { findMeetingFolders, importMeetings } from '../src/main/meetings/meeting-import.ts'
+import { hasProcessingMark, markProcessing } from '../src/main/meetings/processing-mark.ts'
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'meeting-import-'))
 
@@ -37,6 +38,19 @@ test('a single meeting folder can be picked directly', async () => {
 
   assert.deepEqual(result, { imported: ['2026-01-03 09-00-00'], existing: [] })
   assert.ok(fs.existsSync(path.join(notesDir, '2026-01-03 09-00-00', 'resumo.md')))
+})
+
+test('a meeting that was being processed elsewhere arrives without the mark of that run', async () => {
+  const sourceDir = tempDir()
+  const notesDir = tempDir()
+  const meeting = writeMeeting(sourceDir, '2026-01-04 09-00-00')
+  markProcessing(meeting)
+
+  await importMeetings({ sourceDir, notesDir })
+
+  assert.equal(hasProcessingMark(path.join(notesDir, '2026-01-04 09-00-00')), false)
+  assert.equal(hasProcessingMark(meeting), true)
+  assert.ok(fs.existsSync(path.join(notesDir, '2026-01-04 09-00-00', 'resumo.md')))
 })
 
 test('other files and folders are ignored', () => {

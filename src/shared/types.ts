@@ -34,6 +34,9 @@ export interface Settings {
 
 export type SettingsSection = 'transcription' | 'llm'
 
+/** What loading the settings could not read: the whole file (kept aside at `keptAt`) or one provider's API key. */
+export type SettingsProblem = { kind: 'damaged-file'; keptAt: string } | { kind: 'unreadable-key'; section: SettingsSection; provider: string }
+
 export interface ModelListRequest {
   provider: string
   baseURL: string
@@ -167,6 +170,9 @@ export interface ImportResult {
   imported: string[]
   existing: string[]
 }
+
+/** Why the main process asked the window to stop the recording. */
+export type RecordingStopReason = 'disk-full' | 'write-failed'
 
 export type OverlayState = { phase: 'hidden' } | { phase: 'recording'; startedAt: number; systemAudio: boolean; micMuted: boolean; collapsed: boolean; llm: string }
 

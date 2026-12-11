@@ -134,9 +134,10 @@ const textFilesFirst = (a: string, b: string) => Number(a === FILES.audio) - Num
 
 export async function changedFiles(meetingDir: string, entry: Pick<ManifestEntry, 'files'> | undefined, { includeAudio }: { includeAudio: boolean }) {
   const known = entry?.files ?? {}
+  // The processing mark only means something on the computer that was processing the meeting.
   const onDisk = fs
     .readdirSync(meetingDir, { withFileTypes: true })
-    .filter((item) => item.isFile())
+    .filter((item) => item.isFile() && item.name !== FILES.processing)
     .map((item) => item.name)
   const wanted = onDisk.filter((name) => includeAudio || name !== FILES.audio).sort(textFilesFirst)
   const upload: string[] = []

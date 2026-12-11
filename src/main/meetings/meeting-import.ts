@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { MEETING_ID } from '../processing/pipeline.ts'
+import { clearProcessingMark } from './processing-mark.ts'
 import type { ImportResult } from '../../shared/types.ts'
 
 const isDirectory = (dir: string) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
@@ -9,6 +10,8 @@ export async function copyMeetingAtomically(fromDir: string, notesDir: string, i
   const partDir = path.join(notesDir, `.${id}.part`)
   await fs.promises.rm(partDir, { recursive: true, force: true })
   await fs.promises.cp(fromDir, partDir, { recursive: true })
+  // A copy of a meeting that another computer was processing is not a run cut short here.
+  clearProcessingMark(partDir)
   await fs.promises.rename(partDir, path.join(notesDir, id))
 }
 

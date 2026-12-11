@@ -39,17 +39,18 @@ const STEP_OUTPUTS: Record<Step, string> = { transcribe: FILES.rawTranscript, cl
 function reviewedBlocks(progressFile: string, rawTranscript: string): ReviewedBlocks {
   const source = createHash('sha256').update(rawTranscript).digest('hex')
   return {
-    blocks: readProgress(progressFile, source),
-    store: (blocks) => fs.writeFileSync(progressFile, JSON.stringify({ source, blocks })),
+    ...readProgress(progressFile, source),
+    store: (blocks, unrevised) => fs.writeFileSync(progressFile, JSON.stringify({ source, blocks, unrevised })),
   }
 }
 
 function readProgress(progressFile: string, source: string) {
   try {
-    const saved = JSON.parse(fs.readFileSync(progressFile, 'utf8')) as { source?: string; blocks?: string[] }
-    return saved.source === source && Array.isArray(saved.blocks) ? saved.blocks : []
+    const saved = JSON.parse(fs.readFileSync(progressFile, 'utf8')) as { source?: string; blocks?: string[]; unrevised?: number[] }
+    if (saved.source !== source || !Array.isArray(saved.blocks)) return { blocks: [] }
+    return { blocks: saved.blocks, unrevised: Array.isArray(saved.unrevised) ? saved.unrevised : [] }
   } catch {
-    return []
+    return { blocks: [] }
   }
 }
 

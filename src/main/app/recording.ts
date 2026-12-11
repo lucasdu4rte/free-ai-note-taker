@@ -7,11 +7,24 @@ import { audioSeconds } from '../meetings/meeting-library.ts'
 import { floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
 import { hideOverlay, isOverlayCollapsed, overlayWindow, showOverlay } from './overlay.ts'
 import { meetingDir } from './paths.ts'
-import type { Settings } from '../../shared/types.ts'
+import { assertRoomToRecord, protectRecording } from './recording-protection.ts'
+import { sendToMainWindow } from './windows.ts'
+import type { RecordingStopReason, Settings } from '../../shared/types.ts'
+import type { RecordingProtection } from './recording-protection.ts'
 
 const MIN_RECORDING_SECONDS = 3
 
-let recording: { id: string; fd: number } | null = null
+interface ActiveRecording {
+  id: string
+  fd: number
+  protection: RecordingProtection
+  writeFailed: boolean
+}
+
+let recording: ActiveRecording | null = null
+
+// The window owns the audio capture, so it is the one that stops: it releases the devices and then calls recording:stop.
+const askWindowToStop = (reason: RecordingStopReason) => sendToMainWindow('recording:stop-requested', reason)
 
 export const isRecording = () => Boolean(recording)
 export const recordingId = () => recording?.id
@@ -34,35 +47,66 @@ interface RecordingDependencies {
 }
 
 export function registerRecordingIpc({ loadSettings, onRecordingChanged }: RecordingDependencies) {
-  ipcMain.handle('recording:start', async () => {
-    const id = new Date().toLocaleString('sv').replaceAll(':', '-')
-    fs.mkdirSync(meetingDir(id), { recursive: true })
-    const fd = fs.openSync(path.join(meetingDir(id), FILES.audio), 'w')
-    fs.writeSync(fd, wavHeader(0))
-    recording = { id, fd }
+  // Nothing of a start that failed may stay behind: not the open file, not the recording state, not the empty meeting.
+  function discardFailedStart(dir: string, fd: number | undefined) {
+    recording?.protection.end()
+    recording = null
+    if (fd !== undefined) fs.closeSync(fd)
+    fs.rmSync(dir, { recursive: true, force: true })
     onRecordingChanged()
-    const { llm } = await loadSettings()
-    const systemAudio = process.platform === 'win32' || process.platform === 'darwin'
-    showOverlay({
-      phase: 'recording',
-      startedAt: Date.now(),
-      systemAudio,
-      micMuted: false,
-      collapsed: isOverlayCollapsed(),
-      llm: LLM_PRESETS[llm.provider] ? providerLabel(LLM_PRESETS, llm.provider).split(' (')[0] : llm.model,
-    })
-    return id
+    hideOverlay()
+  }
+
+  ipcMain.handle('recording:start', async () => {
+    await assertRoomToRecord()
+    const id = new Date().toLocaleString('sv').replaceAll(':', '-')
+    const dir = meetingDir(id)
+    fs.mkdirSync(dir, { recursive: true })
+    let fd: number | undefined
+    try {
+      fd = fs.openSync(path.join(dir, FILES.audio), 'w')
+      fs.writeSync(fd, wavHeader(0))
+      recording = { id, fd, protection: protectRecording(askWindowToStop), writeFailed: false }
+      onRecordingChanged()
+      const { llm } = await loadSettings()
+      const systemAudio = process.platform === 'win32' || process.platform === 'darwin'
+      showOverlay({
+        phase: 'recording',
+        startedAt: Date.now(),
+        systemAudio,
+        micMuted: false,
+        collapsed: isOverlayCollapsed(),
+        llm: LLM_PRESETS[llm.provider] ? providerLabel(LLM_PRESETS, llm.provider).split(' (')[0] : llm.model,
+      })
+      return id
+    } catch (error) {
+      discardFailedStart(dir, fd)
+      throw error
+    }
   })
 
+  // A write that fails (a disk that filled up between two checks) would otherwise throw four times a second in the main process.
   ipcMain.on('recording:chunk', (_event, samples: Float32Array) => {
-    if (recording) fs.writeSync(recording.fd, floatToInt16(samples))
+    if (!recording || recording.writeFailed) return
+    try {
+      fs.writeSync(recording.fd, floatToInt16(samples))
+    } catch (error) {
+      console.error('Could not write the recording:', error)
+      recording.writeFailed = true
+      askWindowToStop('write-failed')
+    }
   })
 
-  ipcMain.on('recording:level', (_event, level: number) => overlayWindow().webContents.send('overlay:level', level))
+  ipcMain.on('recording:level', (_event, level: number) => {
+    // The window keeps sending levels while the app closes, after the overlay is gone.
+    if (!overlayWindow().isDestroyed()) overlayWindow().webContents.send('overlay:level', level)
+    if (typeof level === 'number') recording?.protection.hearLevel(level)
+  })
 
   ipcMain.handle('recording:stop', () => {
-    const { id, fd } = recording!
+    const { id, fd, protection } = recording!
     recording = null
+    protection.end()
     onRecordingChanged()
     fs.closeSync(fd)
     const audio = path.join(meetingDir(id), FILES.audio)

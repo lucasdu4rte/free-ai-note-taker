@@ -45,6 +45,22 @@ export async function processMeeting(id: string, from: Step) {
   if (id === state.selectedId) await reopenMeeting(id)
 }
 
+// One at a time: several meetings transcribed at once would fight for the processor and for the AI service's limits.
+async function resumeOneAtATime(ids: string[]) {
+  for (const id of ids) {
+    if (runs.has(id)) continue
+    const { done } = await api.readMeeting(id)
+    const firstStepLeft = STEPS.find((step) => !done.includes(step))
+    if (firstStepLeft) await processMeeting(id, firstStepLeft)
+  }
+}
+
+/** Picks up the meetings whose processing was cut short when the app last closed. Does not wait for them to finish. */
+export async function resumeInterruptedMeetings() {
+  const ids = await api.interruptedMeetings()
+  resumeOneAtATime(ids).catch((error: unknown) => console.error('Could not resume the interrupted meetings:', error))
+}
+
 function setRun(id: string, run: StepRun) {
   runs.set(id, run)
   if (id === state.selectedId) renderSteps()

@@ -9,9 +9,10 @@ import type { SettingsStore } from './settings-store.ts'
 
 const modelDownloads = new Map<string, AbortController>()
 
-export function registerSettingsIpc({ loadSettings, saveSettings }: SettingsStore) {
+export function registerSettingsIpc({ loadSettings, saveSettings, takeProblems }: SettingsStore) {
   ipcMain.handle('settings:get', loadSettings)
   ipcMain.handle('settings:save', (_event, settings: Settings) => saveSettings(settings))
+  ipcMain.handle('settings:problems', () => takeProblems())
   ipcMain.handle('llm:models', (_event, config: ModelListRequest) => listModels(config))
   ipcMain.handle('settings:test', (event, section: SettingsSection, config: TranscriptionConfig | LlmConfig, samples?: Float32Array) => {
     if (section === 'llm') return testLlm(config as LlmConfig)

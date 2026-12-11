@@ -8,6 +8,7 @@ export const FILES = {
   rawTranscript: 'transcricao-bruta.md',
   transcript: 'transcricao.md',
   cleanProgress: 'revisao-parcial.json',
+  processing: 'processando.json',
   summary: 'resumo.md',
   title: 'titulo.txt',
   lock: 'protegida.txt',

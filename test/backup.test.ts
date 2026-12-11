@@ -160,6 +160,15 @@ test('with audio off, audio.wav is neither sent nor removed', async () => {
   assert.deepEqual(drive.removals, [])
 })
 
+test('the mark of a processing run never goes to Drive', async () => {
+  const { notesDir, drive, manifest } = setup({ 'processando.json': '{"resumed":false}' })
+
+  await round(drive, notesDir, manifest)
+
+  assert.deepEqual(drive.namesIn(folderOf(drive, MEETING).id), ['audio.wav', 'resumo.md', 'transcricao.md'])
+  assert.equal(folderOf(drive, MEETING).appProperties?.complete, 'true')
+})
+
 test('changedFiles skips files whose md5 is unchanged and never lists audio when off', async () => {
   const { meetingDir } = setup()
   const stat = (name: string) => fs.statSync(path.join(meetingDir, name))

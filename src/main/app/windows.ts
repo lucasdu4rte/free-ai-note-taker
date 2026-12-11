@@ -43,6 +43,12 @@ export function showMainWindow() {
   window.focus()
 }
 
+/** Whether the app is on its way out. A window hidden to the tray is not: the app keeps working behind it. */
+export const isAppClosing = () => quitting || Boolean(win?.isDestroyed())
+
+/** Whether the user is looking at the app: a window hidden to the tray, minimized or behind another app is not in front. */
+export const isMainWindowInFront = () => Boolean(win && !win.isDestroyed() && win.isVisible() && win.isFocused())
+
 export function showMainWindowIfCreated() {
   if (win) showMainWindow()
 }
