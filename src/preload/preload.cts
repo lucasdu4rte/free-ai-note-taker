@@ -1,6 +1,6 @@
 import type { Api } from '../shared/api.ts' with { 'resolution-mode': 'import' }
 
-const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof import('electron')
 
 const on =
   <Args extends unknown[]>(channel: string) =>
@@ -37,6 +37,7 @@ const api: Api = {
   onShowMeeting: on('meeting:show'),
   listMeetings: () => ipcRenderer.invoke('meetings:list'),
   searchMeetings: (query) => ipcRenderer.invoke('meetings:search', query),
+  listTasks: () => ipcRenderer.invoke('meetings:tasks'),
   readMeeting: (id) => ipcRenderer.invoke('meeting:read', id),
   toggleTask: (id, index, done) => ipcRenderer.invoke('meeting:toggle-task', id, index, done),
   renameMeeting: (id, title) => ipcRenderer.invoke('meeting:rename', id, title),
@@ -75,6 +76,21 @@ const api: Api = {
   onMicMuted: on('recording:mic-muted'),
   onShowSettings: on('settings:show'),
   importMeetings: () => ipcRenderer.invoke('meetings:import'),
+
+  audioImport: {
+    choose: () => ipcRenderer.invoke('audio-import:choose'),
+    // Only the preload can tell where a dropped file is, and the page never gets to see it.
+    dropped: (files) =>
+      ipcRenderer.invoke(
+        'audio-import:dropped',
+        files.map((file) => webUtils.getPathForFile(file)),
+      ),
+    begin: (token) => ipcRenderer.invoke('audio-import:begin', token),
+    nextPart: () => ipcRenderer.invoke('audio-import:part'),
+    write: (samples) => ipcRenderer.invoke('audio-import:audio', samples),
+    finish: () => ipcRenderer.invoke('audio-import:finish'),
+    cancel: () => ipcRenderer.invoke('audio-import:cancel'),
+  },
 
   backup: {
     status: () => ipcRenderer.invoke('backup:status'),

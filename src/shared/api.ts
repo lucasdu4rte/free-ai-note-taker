@@ -1,6 +1,8 @@
 // The IPC contract: everything the preload script exposes to the windows as `window.api`.
 // The preload implements this interface and the main process answers each channel in src/main.
 import type {
+  AudioFileChoice,
+  AudioPiecePart,
   BackupProgress,
   BackupRunResult,
   BackupStatus,
@@ -14,6 +16,7 @@ import type {
   MeetingInfo,
   MeetingMenuAction,
   MeetingSearchHits,
+  MeetingTasks,
   ModelListRequest,
   OverlayState,
   ProcessResult,
@@ -46,6 +49,22 @@ export interface BackupApi {
   restore: (ids: string[]) => Promise<RestoreResult>
   onProgress: Listen<[progress: BackupProgress]>
   onChanged: Listen<[status: BackupStatus]>
+}
+
+/** Turns an audio or video file into a meeting. One file at a time: `begin`, then pieces out and audio back until `finish`. */
+export interface AudioImportApi {
+  /** Asks the user for files. Empty when the dialog was closed without choosing. */
+  choose: () => Promise<AudioFileChoice[]>
+  /** The files dropped on the window. Folders and anything that is not a file on this computer are left out. */
+  dropped: (files: File[]) => Promise<AudioFileChoice[]>
+  begin: (token: string) => Promise<void>
+  /** null when the whole file was handed out. */
+  nextPart: () => Promise<AudioPiecePart | null>
+  /** Sends decoded audio back: 16 kHz mono samples. */
+  write: (samples: Float32Array) => Promise<void>
+  /** Answers the id of the new meeting. */
+  finish: () => Promise<string>
+  cancel: () => Promise<void>
 }
 
 export interface OverlayApi {
@@ -94,6 +113,7 @@ export interface Api {
   onShowMeeting: Listen<[id: string]>
   listMeetings: () => Promise<MeetingInfo[]>
   searchMeetings: (query: string) => Promise<MeetingSearchHits[]>
+  listTasks: () => Promise<MeetingTasks[]>
   readMeeting: (id: string) => Promise<MeetingDetails>
   toggleTask: (id: string, index: number, done: boolean) => Promise<void>
   renameMeeting: (id: string, title: string) => Promise<void>
@@ -133,6 +153,7 @@ export interface Api {
   onMicMuted: Listen<[muted: boolean]>
   onShowSettings: Listen<[]>
   importMeetings: () => Promise<ImportResult | null>
+  audioImport: AudioImportApi
   backup: BackupApi
   overlay: OverlayApi
 }

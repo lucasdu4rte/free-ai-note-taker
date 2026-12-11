@@ -74,8 +74,9 @@ The \`${COMMAND_NAME}\` command reads the meetings saved on this computer. It on
 - \`${command} list --json\`: meetings from newest to oldest, with id, title, length in minutes and the first line of the summary.
 - \`${command} search "<text>" --json\`: case-insensitive search in titles, summaries and transcripts, with up to 5 matching lines per meeting.
 - \`${command} read "<id>"\`: the summary in Markdown (tasks as \`- [ ]\` or \`- [x]\`) and the transcript with \`[mm:ss]\` times. A line that starts with a name after its time, as in \`[00:12] Me: …\`, says who spoke: the person who recorded the meeting, or the other participants as a group.
+- \`${command} tasks --json\`: the tasks still open in every meeting, grouped by meeting from newest to oldest. A task's text may start with its owner (\`Ana: ...\`).
 
-Ids look like \`2026-11-10 14-30-00\` and contain a space, so always quote them. Start with \`search\` when the user names a topic or a person, and with \`list\` for "the last meeting".
+Ids look like \`2026-11-10 14-30-00\` and contain a space, so always quote them. Start with \`search\` when the user names a topic or a person, with \`list\` for "the last meeting", and with \`tasks\` for what is pending or what someone owes.
 `
 }
 

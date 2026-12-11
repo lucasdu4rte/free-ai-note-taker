@@ -6,6 +6,7 @@ import { syncCombobox } from './combobox.ts'
 import { redrawDiagnostics } from './diagnostics.ts'
 import { $, api } from './dom.ts'
 import { errorText } from './format.ts'
+import { redrawAudioImport } from './import/audio-import.ts'
 import { showMeeting } from './meetings/detail.ts'
 import { renderList } from './meetings/list.ts'
 import { refreshAudioDevices } from './recording/devices.ts'
@@ -19,6 +20,7 @@ import { renderLanguageOptions } from './settings/settings.ts'
 import { testLabel } from './settings/test-connection.ts'
 import { renderTranscriptionList } from './settings/transcription.ts'
 import { redrawShortcut } from './shortcut.ts'
+import { redrawTasks } from './tasks/tasks.ts'
 import { state } from './state.ts'
 import { redrawUpdateResult } from './updates.ts'
 
@@ -63,9 +65,11 @@ function applyUiLanguage(locale: string) {
   redrawDiagnostics()
   redrawCli()
   redrawBackup()
+  redrawAudioImport()
   renderProviderLabels(readSettings())
   renderRecordState()
   renderList()
+  redrawTasks()
   if (state.selectedId) showMeeting(state.selectedId)
   refreshAudioDevices()
 }

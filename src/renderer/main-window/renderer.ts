@@ -6,6 +6,7 @@ import { initCli, loadCli } from './cli.ts'
 import { initComboboxes } from './combobox.ts'
 import { initDiagnostics } from './diagnostics.ts'
 import { errorText } from './format.ts'
+import { initAudioImport } from './import/audio-import.ts'
 import { initMeetings, loadMeetings, processRecordedMeeting } from './meetings/meetings.ts'
 import { initNavigation } from './navigation.ts'
 import { initPreferences, loadPreferences } from './preferences.ts'
@@ -14,6 +15,7 @@ import { initRecording } from './recording/record-button.ts'
 import { loadSettingsProblems } from './settings/problems.ts'
 import { initSettings, loadSettings } from './settings/settings.ts'
 import { initShortcut, loadShortcut } from './shortcut.ts'
+import { initTasks, loadTasks } from './tasks/tasks.ts'
 import { initUiLanguage, loadUiLanguage } from './ui-language.ts'
 import { initUpdates, loadAppVersion } from './updates.ts'
 
@@ -29,10 +31,12 @@ const WIRING: StartupStep[] = [
   ['the diagnostics', initDiagnostics],
   ['navigation', initNavigation],
   ['the meetings', initMeetings],
+  ['the tasks', initTasks],
   ['the preferences', initPreferences],
   ['the audio devices', initAudioDevices],
   ['the agent connection', initCli],
   ['backup', initBackup],
+  ['the import of audio files', initAudioImport],
   ['the app language choice', initUiLanguage],
   ['the shortcut', initShortcut],
 ]
@@ -47,6 +51,7 @@ const LOADING: StartupStep[] = [
   ['the agent connection', loadCli],
   ['the backup status', loadBackupStatus],
   ['the meetings', loadMeetings],
+  ['the tasks', loadTasks],
 ]
 
 // One area failing, such as a preference that cannot be read, must not keep the meeting list or Record from working.

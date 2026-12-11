@@ -3,7 +3,7 @@ import { t } from '../../shared/i18n.ts'
 import { log } from './log.ts'
 import { notify } from './notify.ts'
 import { notesDir } from './paths.ts'
-import { LONG_RECORDING_MS, MIN_FREE_BYTES_TO_START, SILENCE_STRETCH_MS, createRecordingWatch, lacksRoomToRecord } from './recording-watch.ts'
+import { LONG_RECORDING_MS, MIN_FREE_BYTES_TO_START, SILENCE_STRETCH_MS, createRecordingWatch, lacksRoomToImport, lacksRoomToRecord } from './recording-watch.ts'
 import { stayAwake } from './stay-awake.ts'
 import { showMainWindow } from './windows.ts'
 import type { RecordingStopReason } from '../../shared/types.ts'
@@ -33,6 +33,12 @@ export async function assertRoomToRecord() {
   const freeBytes = await freeBytesForNotes()
   if (!lacksRoomToRecord(freeBytes)) return
   throw new Error(t('error.diskTooFull', { free: megabytes(freeBytes), needed: megabytes(MIN_FREE_BYTES_TO_START) }))
+}
+
+export async function assertRoomToImport(audioBytes: number) {
+  const freeBytes = await freeBytesForNotes()
+  if (!lacksRoomToImport(freeBytes, audioBytes)) return
+  throw new Error(t('error.diskTooFullToImport', { free: megabytes(freeBytes), needed: megabytes(audioBytes + MIN_FREE_BYTES_TO_START) }))
 }
 
 /** Keeps the computer awake and watches the disk, the silence and the clock until `end` is called. */

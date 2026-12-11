@@ -1,4 +1,5 @@
 import { app, globalShortcut, net } from 'electron'
+import { registerAudioImportIpc } from './app/audio-import.ts'
 import { registerBackupIpc, rememberDeletedMeeting, requestBackup, saveBackupManifest, startBackup } from './app/backup-ipc.ts'
 import { refreshCliFiles, registerCliIpc } from './app/cli-ipc.ts'
 import { registerDiagnosticsIpc } from './app/diagnostics-ipc.ts'
@@ -26,6 +27,7 @@ const settings = createSettingsStore({ file: settingsFile, encrypt: encryptSecre
 registerRecordingIpc({ loadSettings: settings.loadSettings, onRecordingChanged: refreshTrayMenu })
 registerMeetingIpc({ loadSettings: settings.loadSettings, requestBackup, rememberDeletedMeeting })
 registerBackupIpc()
+registerAudioImportIpc({ requestBackup })
 registerSettingsIpc(settings)
 registerOverlayIpc()
 registerUpdateIpc()

@@ -45,7 +45,7 @@ function playbackFailed(error: unknown) {
   flashMeetingStatus(t('audio.cannotPlay'), 5000)
 }
 
-function playFrom(seconds: number) {
+export function playFrom(seconds: number) {
   following = true
   player().currentTime = seconds
   player().play().catch(playbackFailed)

@@ -77,6 +77,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
 
   ipcMain.handle('meetings:search', (_event, query: string) => meetingLibrary.searchLines(String(query)))
 
+  ipcMain.handle('meetings:tasks', () => meetingLibrary.tasks())
+
   ipcMain.on('meeting:menu', (event, id: string, canDelete: boolean, locked: boolean) => {
     const choose = (action: MeetingMenuAction) => () => event.sender.send('meeting:menu-action', id, action)
     Menu.buildFromTemplate([

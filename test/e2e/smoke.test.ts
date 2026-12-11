@@ -7,8 +7,9 @@ import { after, before, test } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import { _electron as electron } from 'playwright-core'
 import type { ElectronApplication, Page } from 'playwright-core'
-import { SAMPLE_RATE, encodeWav } from '../../src/main/processing/wav.ts'
+import { HEADER_BYTES, SAMPLE_RATE, encodeWav, wavHeader } from '../../src/main/processing/wav.ts'
 import { ACTIVITY_FRAME_SAMPLES, decodeActivityTrack } from '../../src/shared/activity-track.ts'
+import { MESSAGES } from '../../src/shared/messages.ts'
 import type { Settings } from '../../src/shared/types.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
@@ -148,6 +149,49 @@ test('saves the open meeting as a PDF named after its day and title, in the fold
 
   const pdf = fs.readFileSync(path.join(home, `2026-01-15 ${MEETING_TITLE}.pdf`))
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+})
+
+test('gathers the tasks of every meeting in one view, where ticking one changes the meeting too', async () => {
+  const summaryFile = path.join(home, 'documents', 'Free AI Note Taker', MEETING_ID, 'resumo.md')
+  const savedSummary = () => fs.readFileSync(summaryFile, 'utf8')
+  const taskInView = page.locator('#tasks .task').filter({ hasText: 'Ana: enviar a proposta revisada' })
+  await page.locator('button[data-view="tasks"]').click()
+  await taskInView.waitFor()
+  assert.equal(await page.locator('#tasks-count').textContent(), '1')
+  assert.equal(await page.locator('#tasks .task-meeting').textContent(), MEETING_TITLE)
+
+  await page.locator('#tasks-filter').fill('nada disso existe')
+  await page.locator('#tasks .empty').getByText('nada disso existe').waitFor()
+  await page.locator('#tasks-filter').fill('REVISADA')
+  await taskInView.waitFor()
+  await page.locator('#tasks-filter').press('Escape')
+  assert.equal(await page.locator('#tasks-filter').inputValue(), '')
+
+  await taskInView.locator('input').check()
+  await waitUntil(() => savedSummary().includes('- [x] Ana: enviar a proposta revisada'), 'the tick to reach the summary file')
+  await page.locator('#tasks-count:empty').waitFor({ state: 'attached' })
+
+  await page.locator('#tasks .task-meeting').click()
+  await page.locator('#view-meetings').waitFor({ state: 'visible' })
+  assert.equal(await page.locator('#title').textContent(), MEETING_TITLE)
+  await page.locator('#tab-summary').click()
+  const taskInMeeting = page.locator('#panel-summary .task input')
+  assert.equal(await taskInMeeting.isChecked(), true)
+
+  await page.locator('button[data-view="tasks"]').click()
+  await page.locator('#tasks .empty').waitFor()
+  assert.equal(await page.locator('#tasks .task').count(), 0)
+  await page.locator('#tasks-show-done').check()
+  assert.equal(await page.locator('#tasks .task.done input').isChecked(), true)
+  await page.locator('#tasks-show-done').uncheck()
+
+  await page.locator('button[data-view="meetings"]').click()
+  await taskInMeeting.uncheck()
+  await page.locator('#tasks-count').getByText('1').waitFor()
+  assert.equal(savedSummary(), SUMMARY)
+  await page.locator('button[data-view="tasks"]').click()
+  assert.equal(await taskInView.locator('input').isChecked(), false)
+  await page.locator('button[data-view="meetings"]').click()
 })
 
 test('opens every settings page', async () => {
@@ -379,7 +423,6 @@ const MIC_HEARD_SECONDS = 2
 const SYSTEM_HEARD_FROM_SECONDS = 2.5
 const RECORDED_SECONDS = 5
 const HEARD_DB = -40
-const WAV_HEADER_BYTES = 44
 // Stands in for the microphone and for the system audio, which no test machine can be asked for: a tone on the
 // first from the start, and a tone on the second once the first has stopped.
 const SOURCES_HEARD_IN_TURN = `(() => {
@@ -426,7 +469,7 @@ test('records next to the audio which source was heard when: the microphone firs
     assert.ok(track)
     const mic = framesHeard(track.mic)
     const system = framesHeard(track.system)
-    const audioFrames = (recorded('audio.wav').length - WAV_HEADER_BYTES) / 2 / ACTIVITY_FRAME_SAMPLES
+    const audioFrames = (recorded('audio.wav').length - HEADER_BYTES) / 2 / ACTIVITY_FRAME_SAMPLES
     assert.ok(mic.length >= 10, `microphone heard in ${mic.length} frames`)
     assert.ok(system.length >= 10, `system audio heard in ${system.length} frames`)
     assert.ok((mic.at(-1) ?? 0) < (system[0] ?? 0), `microphone until frame ${mic.at(-1)}, system audio from frame ${system[0]}`)
@@ -435,6 +478,257 @@ test('records next to the audio which source was heard when: the microphone firs
   } finally {
     await recorder.close()
     fs.rmSync(recordingHome, { recursive: true, force: true })
+  }
+})
+
+const AUDIO_FIXTURES = path.join(ROOT, 'test', 'fixtures', 'audio')
+const MARCH_1_AT_9 = new Date(2026, 2, 1, 9, 0, 0)
+const BEEP_LEVEL = 0.1 * 0x7fff
+
+// What a phone or a recorder saves: CD-quality stereo, which the import turns into the meeting's 16 kHz mono.
+function stereoWav(seconds: number) {
+  const rate = 44100
+  const frames = rate * seconds
+  const wav = Buffer.alloc(HEADER_BYTES + frames * 4)
+  wavHeader(frames * 4).copy(wav)
+  wav.writeUInt16LE(2, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 4, 28)
+  wav.writeUInt16LE(4, 32)
+  for (let frame = 0; frame < frames; frame++) {
+    const sample = Math.round(Math.sin((2 * Math.PI * 440 * frame) / rate) * 0x3fff)
+    wav.writeInt16LE(sample, HEADER_BYTES + frame * 4)
+    wav.writeInt16LE(sample, HEADER_BYTES + frame * 4 + 2)
+  }
+  return wav
+}
+
+function meetingSamples(folder: string, id: string) {
+  const wav = fs.readFileSync(path.join(meetingDirIn(folder, id), 'audio.wav'))
+  assert.deepEqual(wav.subarray(0, HEADER_BYTES), wavHeader(wav.length - HEADER_BYTES), `${id} is 16 kHz mono 16-bit with a complete header`)
+  return Array.from({ length: (wav.length - HEADER_BYTES) / 2 }, (_, sample) => wav.readInt16LE(HEADER_BYTES + sample * 2))
+}
+
+// The fixtures play a short beep at the start of every second.
+function beepStarts(samples: number[]) {
+  const starts: number[] = []
+  let quiet = SAMPLE_RATE
+  samples.forEach((sample, at) => {
+    if (Math.abs(sample) < BEEP_LEVEL) return quiet++
+    if (quiet > SAMPLE_RATE / 2) starts.push(at)
+    quiet = 0
+  })
+  return starts
+}
+
+const mean = (values: number[]) => values.reduce((total, value) => total + value, 0) / values.length
+
+// A file longer than a minute is decoded in pieces. A piece joined a frame early or late would shift every beep after it.
+function assertBeepsKeepTheirPace(samples: number[], what: string) {
+  const lateness = beepStarts(samples).map((start, second) => (start - second * SAMPLE_RATE) / SAMPLE_RATE)
+  assert.equal(lateness.length, 75, `${what} has its 75 beeps`)
+  const shift = mean(lateness.slice(60)) - mean(lateness.slice(44, 60))
+  assert.ok(Math.abs(shift) < 0.01, `${what}: the beeps after the first minute are ${shift.toFixed(4)} s off the pace of those before it`)
+}
+
+async function recordedInTheBrowser(window: Page, mimeType: string) {
+  const bytes = (await window.evaluate(`(async () => {
+    const context = new AudioContext()
+    const tone = context.createOscillator()
+    const output = context.createMediaStreamDestination()
+    tone.connect(output)
+    tone.start()
+    const recorder = new MediaRecorder(output.stream, { mimeType: ${JSON.stringify(mimeType)} })
+    const parts = []
+    recorder.ondataavailable = (event) => parts.push(event.data)
+    const stopped = new Promise((resolve) => (recorder.onstop = resolve))
+    recorder.start()
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    recorder.stop()
+    await stopped
+    await context.close()
+    return [...new Uint8Array(await new Blob(parts).arrayBuffer())]
+  })()`)) as number[]
+  return Buffer.from(bytes)
+}
+
+test('turns audio and video files into meetings, from the meetings view, the settings and a drop on the list', async () => {
+  const importHome = homeWithOneMeeting()
+  const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'note-taker-e2e-files-'))
+  const notes = path.join(importHome, 'documents', 'Free AI Note Taker')
+  const launched = await launch(importHome)
+  const changedAt = (secondsAfterNine: number) => new Date(MARCH_1_AT_9.getTime() + secondsAfterNine * 1000)
+  const idAt = (secondsAfterNine: number) => changedAt(secondsAfterNine).toLocaleString('sv').replaceAll(':', '-')
+  function sourceFile(name: string, bytes: Buffer, secondsAfterNine: number) {
+    const file = path.join(sourceDir, name)
+    fs.writeFileSync(file, bytes)
+    fs.utimesSync(file, changedAt(secondsAfterNine), changedAt(secondsAfterNine))
+    return file
+  }
+  const fixture = (name: string) => fs.readFileSync(path.join(AUDIO_FIXTURES, name))
+  const choose = (files: string[]) => launched.evaluate(({ dialog }, chosen) => void (dialog.showOpenDialog = async () => ({ canceled: false, filePaths: chosen })), files)
+  const titleOf = (id: string) => fs.readFileSync(path.join(notes, id, 'titulo.txt'), 'utf8')
+  const secondsOf = (id: string) => meetingSamples(importHome, id).length / SAMPLE_RATE
+  try {
+    const window = await mainWindow(launched)
+    const errors: string[] = []
+    collectErrors(window, errors)
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    const idle = () => window.locator('#audio-import-progress').waitFor({ state: 'hidden' })
+    // The real transcription would download its models. Its failure is the one a user without internet sees.
+    await launched.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('meeting:process')
+      ipcMain.handle('meeting:process', async (_event, id: string, from: string) => {
+        throw new Error(`e2e cannot transcribe ${id} from ${from}`)
+      })
+    })
+
+    await choose([
+      sourceFile('Reunião com a Ana.wav', stereoWav(3), 0),
+      sourceFile('same second.mp3', fixture('beeps.mp3'), 0),
+      sourceFile('video da reunião.mp4', fixture('beeps.mp4'), 100),
+      sourceFile('voz.ogg', fixture('beeps.ogg'), 200),
+      sourceFile('tela.webm', fixture('beeps.webm'), 300),
+      sourceFile('curto.aac', fixture('short.aac'), 400),
+      sourceFile('curto.m4a', fixture('short.m4a'), 500),
+      sourceFile('curto.flac', fixture('short.flac'), 600),
+      sourceFile('gravado no navegador.webm', await recordedInTheBrowser(window, 'audio/webm;codecs=opus'), 700),
+      sourceFile('gravado em fragmentos.mp4', await recordedInTheBrowser(window, 'audio/mp4;codecs=mp4a.40.2'), 800),
+    ])
+    await window.locator('#audio-import-open').click()
+    await window.locator('#meetings').getByText('gravado em fragmentos').waitFor()
+    await idle()
+
+    assert.deepEqual(fs.readdirSync(notes).sort(), [MEETING_ID, idAt(0), idAt(1), idAt(100), idAt(200), idAt(300), idAt(400), idAt(500), idAt(600), idAt(700), idAt(800)].sort())
+    assert.equal(titleOf(idAt(0)), 'Reunião com a Ana')
+    assert.equal(titleOf(idAt(1)), 'same second')
+    assert.equal(titleOf(idAt(100)), 'video da reunião')
+    assert.equal(secondsOf(idAt(0)), 3)
+    assert.ok(meetingSamples(importHome, idAt(0)).some((sample) => Math.abs(sample) > 0x3000))
+    for (const [id, what] of [
+      [idAt(1), 'the MP3'],
+      [idAt(100), 'the MP4 video'],
+      [idAt(200), 'the Ogg'],
+      [idAt(300), 'the WebM'],
+    ]) {
+      assert.ok(Math.abs(secondsOf(id) - 75) < 0.2, `${what} lasts ${secondsOf(id)} s`)
+      assertBeepsKeepTheirPace(meetingSamples(importHome, id), what)
+    }
+    assert.ok(Math.abs(secondsOf(idAt(400)) - 6) < 0.2)
+    assert.ok(Math.abs(secondsOf(idAt(500)) - 6) < 0.2)
+    assert.equal(secondsOf(idAt(600)), 4)
+    assert.ok(Math.abs(secondsOf(idAt(700)) - 2.5) < 0.5, `the browser recording lasts ${secondsOf(idAt(700))} s`)
+    assert.ok(Math.abs(secondsOf(idAt(800)) - 2.5) < 0.5, `the browser recording kept in fragments lasts ${secondsOf(idAt(800))} s`)
+
+    // The first file imported is opened and processed like a recording that just ended; the failure keeps the audio.
+    assert.equal(await window.locator('#title').textContent(), 'Reunião com a Ana')
+    await window
+      .locator('#steps [role="alert"]')
+      .getByText(`e2e cannot transcribe ${idAt(0)} from transcribe`)
+      .waitFor()
+    await window.locator('#player').waitFor({ state: 'visible' })
+    assert.equal(
+      await window.evaluate(
+        "new Promise((resolve) => { const player = document.querySelector('#player'); const answer = () => resolve(Math.round(player.duration)); player.readyState ? answer() : (player.onloadedmetadata = answer) })",
+      ),
+      3,
+    )
+    await window.locator('#meetings .row').filter({ hasText: 'video da reunião' }).click()
+    await window
+      .locator('#steps [role="alert"]')
+      .getByText(`e2e cannot transcribe ${idAt(100)} from transcribe`)
+      .waitFor()
+    const listed = (await window.evaluate('window.api.listMeetings()')) as { id: string; title: string; minutes: number }[]
+    assert.deepEqual(
+      listed.find((meeting) => meeting.id === idAt(100)),
+      { ...listed.find((meeting) => meeting.id === idAt(100)), title: 'video da reunião', minutes: 1 },
+    )
+    const found = (await window.evaluate("window.api.searchMeetings('reuniao com a ana')")) as { id: string }[]
+    assert.deepEqual(
+      found.map((hit) => hit.id),
+      [idAt(0)],
+    )
+    assert.equal(
+      fs.readdirSync(notes).some((name) => name.startsWith('.')),
+      false,
+    )
+
+    // From the settings: a file that is not audio is refused by name, in plain words, and leaves nothing behind.
+    await choose([sourceFile('notas da reunião.mp3', Buffer.from('not a recording\n'.repeat(500)), 800), sourceFile('sem som.mp4', fixture('no-sound.mp4'), 900)])
+    await window.locator('button[data-view="settings"]').click()
+    await window.locator('button[data-page="backup"]').click()
+    assert.notEqual(await window.locator('#audio-import-hint').textContent(), '')
+    await window.locator('#audio-import-choose').click()
+    await window.locator('#app-notices .notice').nth(1).waitFor()
+    await idle()
+    const notices = await window.locator('#app-notices .notice span').allTextContents()
+    assert.ok(notices[0].includes('notas da reunião.mp3') && /MP3, M4A|MP3, M4A/.test(notices[0]), notices[0])
+    assert.ok(notices[1].includes('sem som.mp4'), notices[1])
+    assert.equal(notices.join().includes('Error'), false, notices.join())
+    assert.equal(fs.readdirSync(notes).length, 11)
+    await window.locator('#app-notices .notice button').first().click()
+    await window.locator('#app-notices .notice button').click()
+
+    // Cancelling as soon as the conversion shows up drops the file being converted and the ones waiting.
+    await choose([sourceFile('cancelada.mp4', fixture('beeps.mp4'), 1000), sourceFile('nem começou.ogg', fixture('beeps.ogg'), 1100)])
+    await window.evaluate(`new Promise((resolve) => {
+      const progress = document.querySelector('#audio-import-progress')
+      new MutationObserver((_changes, observer) => {
+        if (progress.hidden) return
+        observer.disconnect()
+        document.querySelector('#audio-import-cancel').click()
+        resolve()
+      }).observe(progress, { attributes: true })
+      document.querySelector('#audio-import-choose').click()
+    })`)
+    await idle()
+    assert.match(await untilLogged(importHome, 'audio import cancelled'), /audio import cancelled kind=mp4/)
+    assert.equal(fs.readdirSync(notes).length, 11)
+    assert.equal(await window.locator('#app-notices .notice').count(), 0)
+
+    // Nothing is imported beside a recording, which the main process is the one to know about.
+    const messages: Record<string, Record<string, string>> = MESSAGES
+    const language = (await window.evaluate('document.documentElement.lang')) as string
+    await window.evaluate('window.api.startRecording()')
+    await choose([sourceFile('durante a gravação.m4a', fixture('short.m4a'), 1150)])
+    await window.locator('#audio-import-choose').click()
+    await window.locator('#app-notices .notice').getByText(messages[language]['audioImport.whileRecording']).waitFor()
+    await idle()
+    assert.equal(await window.evaluate('window.api.stopRecording()'), null)
+    assert.equal(fs.readdirSync(notes).length, 11)
+    await window.locator('#app-notices .notice button').click()
+
+    // A file dropped on the list of meetings, and one dropped anywhere else, which must not take the app away.
+    const dropped = sourceFile('solta na lista.m4a', fixture('short.m4a'), 1200)
+    await window.locator('button[data-view="meetings"]').click()
+    await window.evaluate("document.body.append(Object.assign(document.createElement('input'), { type: 'file', id: 'e2e-dropped', hidden: true }))")
+    await window.locator('#e2e-dropped').setInputFiles(dropped)
+    const prevented = await window.evaluate(`(() => {
+      const transfer = new DataTransfer()
+      transfer.items.add(document.querySelector('#e2e-dropped').files[0])
+      const dropOn = (selector, type) => {
+        const event = new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true })
+        document.querySelector(selector).dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      const over = dropOn('.list-pane', 'dragover')
+      const highlighted = document.querySelector('.list-pane').classList.contains('drop-target')
+      return [dropOn('.detail', 'dragover'), dropOn('.detail', 'drop'), over, highlighted, dropOn('.list-pane', 'drop'), document.querySelector('.list-pane').classList.contains('drop-target')]
+    })()`)
+    assert.deepEqual(prevented, [true, true, true, true, true, false])
+    await window.locator('#meetings').getByText('solta na lista').waitFor()
+    await idle()
+    assert.ok(Math.abs(secondsOf(idAt(1200)) - 6) < 0.2)
+    assert.equal(await window.locator('#title').textContent(), 'solta na lista')
+
+    const log = readLog(importHome)
+    assert.match(log, /audio import \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} done kind=matroska/)
+    for (const name of ['Ana', 'notas', 'solta', sourceDir]) assert.equal(log.includes(name), false, `the log does not name the files (${name})`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await launched.close()
+    fs.rmSync(importHome, { recursive: true, force: true })
+    fs.rmSync(sourceDir, { recursive: true, force: true })
   }
 })
 

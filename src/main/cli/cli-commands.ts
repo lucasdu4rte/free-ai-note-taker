@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts'
-import type { MeetingContent, MeetingInfo, MeetingSearchResult } from '../../shared/types.ts'
+import type { MeetingContent, MeetingInfo, MeetingSearchResult, MeetingTasks } from '../../shared/types.ts'
 import type { MeetingLibrary } from '../meetings/meeting-library.ts'
 
 /** What the CLI reads from and writes to, so the tests can run it without a terminal. */
@@ -33,6 +33,20 @@ function searchText(results: MeetingSearchResult[]) {
   return `${results.map(({ id, title, matches }) => [`${id} · ${title || t('cli.untitled')}`, ...matches.map((line) => `  ${line}`)].join('\n')).join('\n\n')}\n`
 }
 
+type OpenTasks = Pick<MeetingTasks, 'id' | 'title' | 'tasks'>
+
+function openTasks(library: MeetingLibrary): OpenTasks[] {
+  return library.tasks().flatMap(({ id, title, tasks }) => {
+    const open = tasks.filter((task) => !task.done)
+    return open.length ? [{ id, title, tasks: open }] : []
+  })
+}
+
+function tasksText(meetings: OpenTasks[]) {
+  if (!meetings.length) return `${t('cli.noTasks')}\n`
+  return `${meetings.map(({ id, title, tasks }) => [`${id} · ${title || t('cli.untitled')}`, ...tasks.map(({ text }) => `  - [ ] ${text}`)].join('\n')).join('\n\n')}\n`
+}
+
 function meetingText({ summary, transcript }: MeetingContent) {
   return `# ${t('cli.summary')}\n\n${summary ?? t('cli.noSummary')}\n\n# ${t('cli.transcript')}\n\n${transcript ?? t('cli.noTranscript')}\n`
 }
@@ -45,6 +59,7 @@ const COMMANDS: Record<string, (input: CommandInput) => string> = {
     const meeting = library.read(operand)
     return json ? asJson({ id: operand, ...meeting }) : meetingText(meeting)
   },
+  tasks: ({ library, json }) => (json ? asJson(openTasks(library)) : tasksText(openTasks(library))),
   'wsl-setup': ({ wslSetup }) => wslSetup(),
 }
 

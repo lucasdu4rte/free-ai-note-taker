@@ -6,7 +6,7 @@ import { HEADER_BYTES, SAMPLE_RATE } from '../processing/wav.ts'
 import { t } from '../../shared/i18n.ts'
 import { foldText } from '../../shared/search.ts'
 import { parseSpeakerNames, withoutSpeaker } from '../../shared/speakers.ts'
-import type { MeetingContent, MeetingInfo, MeetingSearchHit, MeetingSearchHits, MeetingSearchResult, MeetingSearchSource } from '../../shared/types.ts'
+import type { MeetingContent, MeetingInfo, MeetingSearchHit, MeetingSearchHits, MeetingSearchResult, MeetingSearchSource, MeetingTasks } from '../../shared/types.ts'
 
 export interface MeetingLibrary {
   list: () => MeetingInfo[]
@@ -14,6 +14,8 @@ export interface MeetingLibrary {
   search: (query: string) => MeetingSearchResult[]
   /** The same search, saying where each matching line was found. */
   searchLines: (query: string) => MeetingSearchHits[]
+  /** The tasks written in each summary, done or not. Meetings without tasks are left out. */
+  tasks: () => MeetingTasks[]
 }
 
 const MAX_MATCHES_PER_MEETING = 5
@@ -78,5 +80,13 @@ export function createMeetingLibrary(notesDir: () => string, { hiddenIds = () =>
 
   const search = (query: string): MeetingSearchResult[] => searchLines(query).map(({ id, title, hits }) => ({ id, title, matches: hits.map((hit) => hit.text) }))
 
-  return { list, read, search, searchLines }
+  function tasks(): MeetingTasks[] {
+    return list().flatMap(({ id, title }) => {
+      const items = parseSummary(readIfExists(path.join(dirOf(id), FILES.summary))).sections.flatMap((section) => section.items)
+      const found = items.flatMap((item) => (item.kind === 'task' ? [{ index: item.index, done: item.done, text: item.text }] : []))
+      return found.length ? [{ id, title, hasAudio: fs.existsSync(path.join(dirOf(id), FILES.audio)), tasks: found }] : []
+    })
+  }
+
+  return { list, read, search, searchLines, tasks }
 }

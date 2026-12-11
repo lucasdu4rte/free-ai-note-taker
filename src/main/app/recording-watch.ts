@@ -35,6 +35,9 @@ export interface RecordingWatch {
 
 export const lacksRoomToRecord = (freeBytes: number | undefined): freeBytes is number => freeBytes !== undefined && freeBytes < MIN_FREE_BYTES_TO_START
 
+/** An import must leave on the disk what a recording needs to start, on top of the audio it writes. */
+export const lacksRoomToImport = (freeBytes: number | undefined, audioBytes: number): freeBytes is number => freeBytes !== undefined && freeBytes < audioBytes + MIN_FREE_BYTES_TO_START
+
 export function createRecordingWatch(now: () => number): RecordingWatch {
   const startedAt = now()
   let lastSoundAt = startedAt

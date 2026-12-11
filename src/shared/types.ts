@@ -91,6 +91,20 @@ export interface MeetingSearchHits {
   speakers?: SpeakerNames
 }
 
+export interface MeetingTask {
+  /** Position of the task's line in the summary file, counted from 0: what ticking it takes. */
+  index: number
+  done: boolean
+  text: string
+}
+
+export interface MeetingTasks {
+  id: string
+  title: string
+  hasAudio: boolean
+  tasks: MeetingTask[]
+}
+
 export type MeetingMenuAction = 'rename' | 'toggle-lock' | 'delete'
 
 export interface ProcessResult {
@@ -197,6 +211,24 @@ export interface RestoreResult {
 export interface ImportResult {
   imported: string[]
   existing: string[]
+}
+
+/** An audio or video file picked to become a meeting. The window never learns where the file is, only this ticket for it. */
+export interface AudioFileChoice {
+  token: string
+  name: string
+}
+
+/**
+ * Part of a stretch of an imported file that Chromium decodes on its own. `keepSeconds` comes with the last part: how
+ * much at the end of the decoded stretch is new audio, when its start repeats the stretch before.
+ */
+export interface AudioPiecePart {
+  bytes: Uint8Array
+  last: boolean
+  keepSeconds?: number
+  /** How much of the file was read so far, from 0 to 1. */
+  progress: number
 }
 
 /** Why the main process asked the window to stop the recording. */

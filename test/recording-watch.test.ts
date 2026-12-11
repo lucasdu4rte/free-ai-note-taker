@@ -11,6 +11,7 @@ import {
   SOUND_LEVEL,
   SOUND_MIN_READINGS,
   createRecordingWatch,
+  lacksRoomToImport,
   lacksRoomToRecord,
 } from '../src/main/app/recording-watch.ts'
 import type { RecordingWatch } from '../src/main/app/recording-watch.ts'
@@ -41,6 +42,15 @@ test('a recording is refused only when the disk is known to be too full', () => 
   assert.equal(lacksRoomToRecord(MIN_FREE_BYTES_TO_START), false)
   assert.equal(lacksRoomToRecord(PLENTY), false)
   assert.equal(lacksRoomToRecord(undefined), false)
+})
+
+test('an import is refused when the disk would not keep, after it, the room a recording needs to start', () => {
+  const sixHours = 6 * BYTES_PER_RECORDED_HOUR
+  assert.equal(lacksRoomToImport(sixHours + MIN_FREE_BYTES_TO_START - 1, sixHours), true)
+  assert.equal(lacksRoomToImport(sixHours + MIN_FREE_BYTES_TO_START, sixHours), false)
+  assert.equal(lacksRoomToImport(MIN_FREE_BYTES_TO_START, 0), false)
+  assert.equal(lacksRoomToImport(PLENTY, sixHours), false)
+  assert.equal(lacksRoomToImport(undefined, sixHours), false)
 })
 
 test('a recording with room and sound needs nothing', () => {

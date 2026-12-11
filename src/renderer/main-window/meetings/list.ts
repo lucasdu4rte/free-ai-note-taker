@@ -7,6 +7,7 @@ import type { MeetingInfo, MeetingSearchHit, MeetingSearchHits } from '../../../
 import { $, api, el } from '../dom.ts'
 import { countText, formatWhen, stepLabel, titleOf } from '../format.ts'
 import { isProcessing, runs, state } from '../state.ts'
+import { tasksChanged } from '../tasks/changes.ts'
 import type { MeetingSpot } from './content.ts'
 import { lockIcon } from './lock.ts'
 import { currentSearch, initSearch, refreshSearch } from './search.ts'
@@ -38,6 +39,7 @@ export async function refreshList() {
   state.meetings = await api.listMeetings()
   renderList()
   refreshSearch()
+  tasksChanged()
 }
 
 function meetingRow(meeting: MeetingInfo, title: RowText, details: Node[], open: () => void) {

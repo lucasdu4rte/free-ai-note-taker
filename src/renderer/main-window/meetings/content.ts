@@ -3,6 +3,7 @@ import { meetingHtml } from '../../../shared/meeting-html.ts'
 import { parseSummary, parseTranscript, splitTimeMarks, timeMarkSeconds, transcriptRowOfLine } from '../../../shared/notes.ts'
 import type { SummarySection, TranscriptLine } from '../../../shared/notes.ts'
 import { $, api, el } from '../dom.ts'
+import { tasksChanged } from '../tasks/changes.ts'
 import { bringIntoView, initPlayback, markPlayingLine, timeMark } from './playback.ts'
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
@@ -48,6 +49,7 @@ function taskRow(id: string, item: TaskItem) {
     row.classList.toggle('done', checkbox.checked)
     await api.toggleTask(id, item.index, checkbox.checked)
     shown.summaryText = (await api.readMeeting(id)).summary
+    tasksChanged()
   }
   return row
 }
