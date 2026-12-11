@@ -61,6 +61,41 @@ test('each matching line says where it came from and which line of the file it i
   assert.deepEqual(hiring?.hits, [{ source: 'transcript', line: 1, text: '[00:07] O orcamento cobre a vaga' }])
 })
 
+test('a meeting that says who spoke is searched by what was said, not by the names, and its lines keep them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-ai-library-'))
+  const speakers = { me: 'Ana', others: 'Participantes' }
+  writeMeeting(dir, BUDGET, {
+    'transcricao.md': '[00:01] Ana: Bom dia\n[00:05] Participantes: A Ana vai falar do orçamento\n[00:09] Ana: Os participantes aprovaram',
+    'falantes.json': JSON.stringify(speakers),
+  })
+  writeMeeting(dir, HIRING, { 'transcricao.md': '[00:02] Ana: sem arquivo de nomes, isto é só texto' })
+  const meetings = createMeetingLibrary(() => dir)
+
+  assert.deepEqual(meetings.searchLines('ana'), [
+    { id: HIRING, title: '', hits: [{ source: 'transcript', line: 0, text: '[00:02] Ana: sem arquivo de nomes, isto é só texto' }] },
+    { id: BUDGET, title: '', hits: [{ source: 'transcript', line: 1, text: '[00:05] Participantes: A Ana vai falar do orçamento' }], speakers },
+  ])
+  assert.deepEqual(meetings.search('participantes')[0]?.matches, ['[00:09] Ana: Os participantes aprovaram'])
+  assert.deepEqual(meetings.search('bom dia')[0]?.matches, ['[00:01] Ana: Bom dia'])
+  assert.deepEqual(meetings.read(BUDGET).speakers, speakers)
+  assert.equal('speakers' in meetings.read(HIRING), false)
+})
+
+test('a names file that is not two different clean names is ignored', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'free-ai-library-'))
+  const namesOf = (saved: string) => {
+    fs.rmSync(path.join(dir, BUDGET), { recursive: true, force: true })
+    writeMeeting(dir, BUDGET, { 'transcricao.md': '[00:01] Ana: Bom dia', 'falantes.json': saved })
+    return createMeetingLibrary(() => dir).read(BUDGET).speakers
+  }
+
+  assert.deepEqual(namesOf('{"me":"Ana","others":"Participantes"}'), { me: 'Ana', others: 'Participantes' })
+  assert.equal(namesOf('{"me":"Ana"}'), undefined)
+  assert.equal(namesOf('{"me":"Ana","others":"ana"}'), undefined)
+  assert.equal(namesOf('{"me":"Ana:\\n[00:02]","others":"Participantes"}'), undefined)
+  assert.equal(namesOf('não é JSON'), undefined)
+})
+
 test('a renamed meeting is found by the name the user gave it', () => {
   assert.deepEqual(library().searchLines('contratacoes'), [{ id: HIRING, title: 'Contratações', hits: [{ source: 'title', line: 0, text: 'Contratações' }] }])
 })

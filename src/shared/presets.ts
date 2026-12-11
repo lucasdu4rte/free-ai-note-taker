@@ -1,5 +1,6 @@
 import { hasMessage, isContentLanguage, t } from './i18n.ts'
 import { DEFAULT_LOCAL_MODEL } from './local-models.ts'
+import { cleanSpeakerName } from './speakers.ts'
 import type { LlmConfig, Settings, TranscriptionConfig, TranscriptionMode } from './types.ts'
 
 interface Preset {
@@ -56,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   llmFallbacks: [],
   llmProfiles: {},
   summaryLanguage: '',
+  userName: '',
 }
 
 /** Settings as an older version may have left them on disk. */
@@ -72,5 +74,6 @@ export function withSettingsDefaults(saved: SavedSettings): Settings {
   const transcriptionProfiles = { ...saved.transcriptionProfiles }
   if (saved.transcription.provider) transcriptionProfiles[saved.transcription.provider] = { ...saved.transcription }
   const summaryLanguage = isContentLanguage(saved.summaryLanguage) ? saved.summaryLanguage : ''
-  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage }
+  const userName = cleanSpeakerName(saved.userName)
+  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName }
 }

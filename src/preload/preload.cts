@@ -27,6 +27,7 @@ const api: Api = {
   deleteMeeting: (id) => ipcRenderer.invoke('meeting:delete', id),
   startRecording: () => ipcRenderer.invoke('recording:start'),
   sendAudio: (samples) => ipcRenderer.send('recording:chunk', samples),
+  sendActivity: (levels) => ipcRenderer.send('recording:activity', levels),
   sendLevel: (level) => ipcRenderer.send('recording:level', level),
   stopRecording: () => ipcRenderer.invoke('recording:stop'),
   onStopRecording: on('recording:stop-requested'),

@@ -1,12 +1,12 @@
 import { net } from 'electron'
 import { transcribe } from './pipeline.ts'
 import { setLocale } from '../../shared/i18n.ts'
-import type { TranscriptionRequestConfig } from './llm.ts'
+import type { MeetingTranscriptionConfig } from './pipeline.ts'
 
 /** What main.ts posts to start the transcription. */
 export interface TranscribeRequest {
   audioPath: string
-  config: TranscriptionRequestConfig
+  config: MeetingTranscriptionConfig
   modelsDir: string
   locale: string
 }

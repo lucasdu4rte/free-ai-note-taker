@@ -10,6 +10,7 @@ export interface StartAttempt {
 }
 
 const MIC_TEST_SECONDS = 5
+const SOURCE_INPUTS = 2
 const MIC_SILENCE_CHECK_MS = 4000
 const MIC_SILENCE_POLL_MS = 200
 
@@ -32,8 +33,9 @@ export async function startRecording(attempt: StartAttempt) {
     releaseAudio(context, streams)
     throw error
   }
-  // channelCount 1 makes Web Audio mix the mic and the system audio down to one mono track.
-  const recorder = new AudioWorkletNode(context, 'recorder', { channelCount: 1, channelCountMode: 'explicit' })
+  // channelCount 1 makes Web Audio mix each source down to mono; the recorder adds the two into one track and, having
+  // them on separate inputs, also measures each one for the file that later tells who was speaking.
+  const recorder = new AudioWorkletNode(context, 'recorder', { numberOfInputs: SOURCE_INPUTS, channelCount: 1, channelCountMode: 'explicit' })
   const sources = connectSources(context, streams, recorder)
   recorder.connect(context.destination)
   const id = await startInMainProcess(context, streams)
@@ -43,12 +45,19 @@ export async function startRecording(attempt: StartAttempt) {
     await api.stopRecording()
     throw new StartCancelled()
   }
-  // The worklet sends audio chunks every 250 ms and, in between, a level number every 50 ms for the overlay.
-  recorder.port.onmessage = ({ data }: MessageEvent<number | Float32Array>) => (typeof data === 'number' ? api.sendLevel(data) : api.sendAudio(data))
+  recorder.port.onmessage = ({ data }: MessageEvent<number | Float32Array | Uint8Array>) => sendToMainProcess(data)
   const started: Recording = { id, context, streams, sources, recorder, micMuted: false }
   warnIfMicIsSilent(started)
   warnIfSystemAudioIsBlocked(streams)
   return started
+}
+
+// The worklet sends audio chunks every 250 ms, each followed by how loud the mic and the system audio were during it,
+// and in between a level number every 50 ms for the overlay.
+function sendToMainProcess(data: number | Float32Array | Uint8Array) {
+  if (typeof data === 'number') return api.sendLevel(data)
+  if (data instanceof Uint8Array) return api.sendActivity(data)
+  api.sendAudio(data)
 }
 
 // The main process can refuse (a disk too full to record), and the devices opened for the recording must not stay in use.
@@ -116,7 +125,7 @@ async function openMic() {
   }
 }
 
-// The mic comes first: muting disables streams[0].
+// The mic comes first: muting disables streams[0], and the recorder takes its first input for the mic.
 async function captureAudio() {
   const streams = [await openMic()]
   if (!captureSystemAudio) return streams
@@ -132,9 +141,9 @@ async function captureAudio() {
 }
 
 function connectSources(context: AudioContext, streams: MediaStream[], recorder: AudioWorkletNode) {
-  return streams.map((stream) => {
+  return streams.map((stream, input) => {
     const source = context.createMediaStreamSource(stream)
-    source.connect(recorder)
+    source.connect(recorder, 0, input)
     return source
   })
 }

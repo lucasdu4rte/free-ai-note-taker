@@ -1,5 +1,7 @@
 // Pure code shared by the main process and the renderer, so it must not import Node or Electron modules.
 import { getLocale, t } from './i18n.ts'
+import { splitSpeaker } from './speakers.ts'
+import type { Speaker, SpeakerNames } from './speakers.ts'
 import type { DownloadProgress, Step, UpdateCheck } from './types.ts'
 
 export const STEPS: Step[] = ['transcribe', 'clean', 'summarize']
@@ -23,6 +25,8 @@ export interface SummarySection {
 export interface TranscriptLine {
   time: string
   text: string
+  /** Only on a line that names who said it; `text` then comes without the name. */
+  speaker?: Speaker
 }
 
 export interface ShortcutKey {
@@ -90,13 +94,14 @@ export function toggleTask(markdown: string, index: number, done: boolean) {
   return lines.join('\n')
 }
 
-export function parseTranscript(text = ''): TranscriptLine[] {
+// `speakers` are the names saved with the meeting; without them every line is plain text, as in a meeting that has no speakers.
+export function parseTranscript(text = '', speakers?: SpeakerNames): TranscriptLine[] {
   return text
     .split('\n')
     .filter((line) => line.trim())
     .map((line) => {
       const match = line.match(/^\[([\d:]+)\]\s*(.*)$/)
-      return match ? { time: match[1] ?? '', text: match[2] ?? '' } : { time: '', text: line.trim() }
+      return match ? { time: match[1] ?? '', ...splitSpeaker(match[2] ?? '', speakers) } : { time: '', text: line.trim() }
     })
 }
 

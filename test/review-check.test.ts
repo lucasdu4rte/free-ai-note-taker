@@ -13,6 +13,20 @@ import type { Settings } from '../src/shared/types.ts'
 const RAW = ['[00:01] é então bom dia pessoal vamos vamos começar', '[00:09] o orçamento do trimestre foi foi aprovado ontem', '[1:02:30] tá então a ana manda a proposta até sexta'].join('\n')
 const REVIEWED = ['[00:01] Bom dia, pessoal. Vamos começar.', '[00:09] O orçamento do trimestre foi aprovado ontem.', '[1:02:30] Então a Ana manda a proposta até sexta.'].join('\n')
 
+const SPEAKERS = { me: 'Eu', others: 'Participantes' }
+const SPOKEN_RAW = [
+  '[00:01] Eu: é então bom dia pessoal vamos vamos começar',
+  '[00:09] Participantes: bom dia o orçamento foi foi aprovado ontem',
+  '[00:15] hum',
+  '[00:20] Eu: ótimo então eu mando a proposta até sexta',
+].join('\n')
+const SPOKEN_REVIEWED = [
+  '[00:01] Eu: Bom dia, pessoal. Vamos começar.',
+  '[00:09] Participantes: Bom dia. O orçamento foi aprovado ontem.',
+  '[00:15] Hum.',
+  '[00:20] Eu: Ótimo, então eu mando a proposta até sexta.',
+].join('\n')
+
 const line = (second: number, text: string) => `[00:${String(second).padStart(2, '0')}] ${text}`
 // 37 lines of 105 characters: one more line would pass the 4000 characters of a review block.
 const longBlock = (letter: string) => Array.from({ length: 37 }, (_, i) => line(i, `${letter} `.repeat(49).trim())).join('\n')
@@ -45,6 +59,52 @@ test('a review that loses its last lines, or rewrites, reorders or adds a time m
   assert.equal(isAcceptableReview(RAW, [second, first, third].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, [first, second, third, '[1:02:40] Obrigado a todos.'].join('\n')), false)
   assert.equal(isAcceptableReview(RAW, REVIEWED.replaceAll(/\[([\d:]+)\]/g, '$1 -')), false)
+})
+
+test('a review that keeps who said each line is accepted', () => {
+  assert.equal(isAcceptableReview(SPOKEN_RAW, SPOKEN_REVIEWED, SPEAKERS), true)
+  assert.equal(isAcceptableReview(SPOKEN_RAW, SPOKEN_RAW, SPEAKERS), true)
+})
+
+test('a review that drops, swaps, rewrites or makes up a speaker is refused', () => {
+  const [first, second, third, fourth] = SPOKEN_REVIEWED.split('\n')
+  const reviewedWith = (...lines: string[]) => isAcceptableReview(SPOKEN_RAW, lines.join('\n'), SPEAKERS)
+
+  assert.equal(reviewedWith(first, second.replace('Participantes: ', ''), third, fourth), false)
+  assert.equal(reviewedWith(first.replace('Eu: ', ''), second, third, fourth), false)
+  assert.equal(reviewedWith(first, second.replace('Participantes:', 'Eu:'), third, fourth), false)
+  assert.equal(reviewedWith(first.replace('Eu:', 'Participantes:'), second, third, fourth), false)
+  assert.equal(reviewedWith(first.replace('Eu:', 'Lucas:'), second, third, fourth), false)
+  assert.equal(reviewedWith(first.replace('Eu:', '**Eu:**'), second, third, fourth), false)
+  assert.equal(reviewedWith(first, second, third.replace('] ', '] Participantes: '), fourth), false)
+  assert.equal(reviewedWith(first, second, third, fourth.replace('Eu:', 'Participantes:')), false)
+})
+
+test('two people speaking in the same second keep their own lines', () => {
+  const raw = ['[00:05] Eu: então fechamos assim', '[00:05] Participantes: fechado pode mandar', '[00:09] Eu: mando hoje ainda'].join('\n')
+  const [mine, theirs, last] = ['[00:05] Eu: Então fechamos assim.', '[00:05] Participantes: Fechado, pode mandar.', '[00:09] Eu: Mando hoje ainda.']
+
+  assert.equal(isAcceptableReview(raw, [mine, theirs, last].join('\n'), SPEAKERS), true)
+  assert.equal(isAcceptableReview(raw, [theirs, mine, last].join('\n'), SPEAKERS), false)
+  assert.equal(isAcceptableReview(raw, [mine, mine, last].join('\n'), SPEAKERS), false)
+})
+
+test('a meeting that names nobody is reviewed as before, even when a line starts like a name', () => {
+  const raw = ['[00:01] eu: acho que sim', '[00:09] resumindo: o orçamento foi aprovado ontem'].join('\n')
+  const reviewed = ['[00:01] Acho que sim.', '[00:09] Resumindo, o orçamento foi aprovado ontem.'].join('\n')
+
+  assert.equal(isAcceptableReview(raw, reviewed), true)
+  assert.equal(isAcceptableReview(SPOKEN_RAW, SPOKEN_REVIEWED.replaceAll(/(Eu|Participantes): /g, '')), true)
+  assert.equal(isAcceptableReview(SPOKEN_RAW, SPOKEN_REVIEWED.replaceAll(/(Eu|Participantes): /g, ''), SPEAKERS), false)
+})
+
+test('the names are the ones saved with the meeting, whatever they are', () => {
+  const named = { me: 'Lucas', others: 'Participantes' }
+  const raw = SPOKEN_RAW.replaceAll('Eu:', 'Lucas:')
+  const reviewed = SPOKEN_REVIEWED.replaceAll('Eu:', 'Lucas:')
+
+  assert.equal(isAcceptableReview(raw, reviewed, named), true)
+  assert.equal(isAcceptableReview(raw, SPOKEN_REVIEWED, named), false)
 })
 
 test('a review may drop a filler line or join a line to the one before it, but not one line in three', () => {
@@ -92,6 +152,19 @@ test('a block reviewed well the first time is asked for once', async () => {
   assert.equal(transcript, REVIEWED)
   assert.equal(asked.length, 1)
   assert.deepEqual(statuses, ['Revisando o texto 1/1'])
+})
+
+test('a block whose review loses a speaker is asked for again and, refused twice, stays as the raw text', async () => {
+  const withoutSpeakers = SPOKEN_REVIEWED.replaceAll(/(Eu|Participantes): /g, '')
+  const secondTry = fakeComplete([withoutSpeakers, SPOKEN_REVIEWED])
+  const neverRight = fakeComplete([withoutSpeakers])
+  const unnamed = fakeComplete([withoutSpeakers])
+
+  assert.equal(await cleanTranscript(SPOKEN_RAW, secondTry.complete, () => {}, undefined, SPEAKERS), SPOKEN_REVIEWED)
+  assert.equal(secondTry.asked.length, 2)
+  assert.equal(await cleanTranscript(SPOKEN_RAW, neverRight.complete, () => {}, undefined, SPEAKERS), SPOKEN_RAW)
+  assert.equal(await cleanTranscript(SPOKEN_RAW, unnamed.complete), withoutSpeakers)
+  assert.match(secondTry.asked[0].system, /mantenha essa identificação exatamente como está/)
 })
 
 test('a block that comes back cut short is asked for again, and the second answer is used when it is whole', async () => {

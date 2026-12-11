@@ -46,7 +46,7 @@ export function pdfFileName(id: string, title: string) {
 
 /** The page that becomes the PDF, and the name suggested for it. The page is self-contained: no script and nothing loaded from outside. */
 export function meetingDocument(meetingDir: string, id: string) {
-  const { summary, transcript } = readMeetingText(meetingDir)
+  const { summary, transcript, speakers } = readMeetingText(meetingDir)
   if (!summary?.trim() && !transcript?.trim()) throw new Error(t('error.nothingToExport'))
   const moment = meetingMoment(id)
   const savedTitle = readIfExists(path.join(meetingDir, FILES.title))?.trim() || parseSummary(summary).title
@@ -61,7 +61,7 @@ export function meetingDocument(meetingDir: string, id: string) {
 <style>${PRINT_STYLE}</style>
 </head>
 <body>
-${meetingHtml({ title, subtitle, summary, transcript, transcriptHeading: t('tab.transcript') })}
+${meetingHtml({ title, subtitle, summary, transcript, transcriptHeading: t('tab.transcript'), speakers })}
 </body>
 </html>
 `

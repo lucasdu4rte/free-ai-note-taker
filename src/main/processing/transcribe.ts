@@ -7,24 +7,31 @@ import { isContentLanguage, languageName, t } from '../../shared/i18n.ts'
 import type { LocalEngine } from '../../shared/local-models.ts'
 import type { OnStatus, TranscriptionRequestConfig } from './llm.ts'
 import type { ModelFiles } from './models.ts'
+import type { TimeSpan } from './speaker-labels.ts'
 
 /** A stretch of speech found in the recording. `start` is in seconds. */
 export interface SpeechSegment {
   start: number
   samples: Float32Array
+  /** Where in the recording the samples came from, when they are several stretches joined without the silence between them. */
+  spans?: TimeSpan[]
 }
 
-/** What was said from `start` on, in seconds. */
+/** What was said from `start` on, in seconds. `spans` are the stretches of the recording it was heard in. */
 export interface TranscribedLine {
   start: number
   text: string
+  spans?: TimeSpan[]
 }
 
 interface Chunk {
   start: number
   parts: Float32Array[]
   length: number
+  spans: TimeSpan[]
 }
+
+export const spansOf = ({ start, samples, spans }: SpeechSegment): TimeSpan[] => spans ?? [{ start, end: start + samples.length / SAMPLE_RATE }]
 
 const VAD_WINDOW = 512
 // Each chunk becomes a ~9.6 MB WAV: under OpenAI's 25 MB upload limit and Gemini's 20 MB inline request limit.
@@ -86,7 +93,7 @@ export async function transcribeLocal(segments: SpeechSegment[], files: ModelFil
     const stream = recognizer.createStream()
     stream.acceptWaveform({ samples: segment.samples, sampleRate: SAMPLE_RATE })
     const { text } = await recognizer.decodeAsync(stream)
-    if (text.trim()) lines.push({ start: segment.start, text: text.trim() })
+    if (text.trim()) lines.push({ start: segment.start, text: text.trim(), spans: spansOf(segment) })
   }
   return lines
 }
@@ -98,7 +105,7 @@ export async function transcribeCloud(segments: SpeechSegment[], config: Transcr
     onStatus(t('status.transcribingCloud', { i: i + 1, n: chunks.length }))
     const wav = encodeWav(chunk.samples)
     const text = config.mode === 'chat-audio' ? await transcribeWithChat(wav, config) : await transcribeWithApi(wav, config)
-    if (text.trim()) lines.push({ start: chunk.start, text: text.trim() })
+    if (text.trim()) lines.push({ start: chunk.start, text: text.trim(), spans: spansOf(chunk) })
   }
   return lines
 }
@@ -108,20 +115,21 @@ export function groupSegments(segments: SpeechSegment[], maxSeconds: number): Sp
   let current: Chunk | undefined
   for (const segment of segments) {
     if (!current || current.length + segment.samples.length > maxSeconds * SAMPLE_RATE) {
-      current = { start: segment.start, parts: [], length: 0 }
+      current = { start: segment.start, parts: [], length: 0, spans: [] }
       chunks.push(current)
     }
     current.parts.push(segment.samples)
     current.length += segment.samples.length
+    current.spans.push(...spansOf(segment))
   }
-  return chunks.map(({ start, parts, length }) => {
+  return chunks.map(({ start, parts, length, spans }) => {
     const samples = new Float32Array(length)
     let offset = 0
     for (const part of parts) {
       samples.set(part, offset)
       offset += part.length
     }
-    return { start, samples }
+    return { start, samples, spans }
   })
 }
 

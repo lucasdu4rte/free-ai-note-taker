@@ -1,6 +1,7 @@
 import { desktopCapturer, ipcMain, session } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { activityHeader, isActivityChunk } from '../../shared/activity-track.ts'
 import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
 import { FILES } from '../meetings/meeting-files.ts'
 import { audioSeconds } from '../meetings/meeting-library.ts'
@@ -19,6 +20,8 @@ const MIN_RECORDING_SECONDS = 3
 interface ActiveRecording {
   id: string
   fd: number
+  /** The file with who was making sound when. Undefined once it could not be written, which never stops the recording. */
+  activityFd: number | undefined
   protection: RecordingProtection
   writeFailed: boolean
 }
@@ -50,10 +53,10 @@ interface RecordingDependencies {
 
 export function registerRecordingIpc({ loadSettings, onRecordingChanged }: RecordingDependencies) {
   // Nothing of a start that failed may stay behind: not the open file, not the recording state, not the empty meeting.
-  function discardFailedStart(dir: string, fd: number | undefined) {
+  function discardFailedStart(dir: string, openFiles: number[]) {
     recording?.protection.end()
     recording = null
-    if (fd !== undefined) fs.closeSync(fd)
+    openFiles.forEach((fd) => fs.closeSync(fd))
     fs.rmSync(dir, { recursive: true, force: true })
     onRecordingChanged()
     hideOverlay()
@@ -64,13 +67,17 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     const id = new Date().toLocaleString('sv').replaceAll(':', '-')
     const dir = meetingDir(id)
     fs.mkdirSync(dir, { recursive: true })
-    let fd: number | undefined
+    const openFiles: number[] = []
     try {
-      fd = fs.openSync(path.join(dir, FILES.audio), 'w')
+      const fd = fs.openSync(path.join(dir, FILES.audio), 'w')
+      openFiles.push(fd)
       fs.writeSync(fd, wavHeader(0))
+      const activityFd = fs.openSync(path.join(dir, FILES.speakerActivity), 'w')
+      openFiles.push(activityFd)
+      fs.writeSync(activityFd, activityHeader())
       // If the app closes or crashes before the recording is stopped, the next start finds the mark and processes what was recorded.
       markProcessing(dir)
-      recording = { id, fd, protection: protectRecording(askWindowToStop), writeFailed: false }
+      recording = { id, fd, activityFd, protection: protectRecording(askWindowToStop), writeFailed: false }
       log.info(`recording ${id} started`)
       onRecordingChanged()
       const { llm } = await loadSettings()
@@ -86,7 +93,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
       return id
     } catch (error) {
       log.error(`recording ${id} could not start`, error)
-      discardFailedStart(dir, fd)
+      discardFailedStart(dir, openFiles)
       throw error
     }
   })
@@ -103,6 +110,18 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     }
   })
 
+  ipcMain.on('recording:activity', (_event, levels: unknown) => {
+    const current = recording
+    if (current?.activityFd === undefined || !isActivityChunk(levels)) return
+    try {
+      fs.writeSync(current.activityFd, levels)
+    } catch (error) {
+      log.error('Could not write who was speaking; the recording goes on without it', error)
+      fs.closeSync(current.activityFd)
+      current.activityFd = undefined
+    }
+  })
+
   ipcMain.on('recording:level', (_event, level: number) => {
     // The window keeps sending levels while the app closes, after the overlay is gone.
     if (!overlayWindow().isDestroyed()) overlayWindow().webContents.send('overlay:level', level)
@@ -111,11 +130,12 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
 
   ipcMain.handle('recording:stop', () => {
     if (!recording) return null
-    const { id, fd, protection } = recording
+    const { id, fd, activityFd, protection } = recording
     recording = null
     protection.end()
     onRecordingChanged()
     fs.closeSync(fd)
+    if (activityFd !== undefined) fs.closeSync(activityFd)
     clearProcessingMark(meetingDir(id))
     const audio = path.join(meetingDir(id), FILES.audio)
     repairWavHeader(audio)

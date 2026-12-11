@@ -1,4 +1,6 @@
 // Decides whether a block the AI reviewed can replace the raw block it came from.
+import { splitSpeaker } from '../../shared/speakers.ts'
+import type { SpeakerNames } from '../../shared/speakers.ts'
 
 // Every reviewed block in the test fixtures is as long as its raw block or longer (punctuation is added), and taking
 // out filler words and repetitions trims a block of speech, it does not halve it. Half the text gone means the block
@@ -17,33 +19,44 @@ const linesOf = (block: string) =>
     .map((line) => line.trim())
     .filter(Boolean)
 
-const timeMarks = (block: string) => linesOf(block).flatMap((line) => line.match(TIME_MARK) ?? [])
+// What a review must hand back untouched at the start of a line: its time mark and, when the line says who spoke, the
+// speaker. Without `speakers` the meeting names nobody, and the start of a line is only its time mark.
+function lineStart(line: string, speakers: SpeakerNames | undefined) {
+  const [mark] = line.match(TIME_MARK) ?? []
+  if (!mark) return []
+  const { speaker = '' } = splitSpeaker(line.slice(mark.length).trimStart(), speakers)
+  return [`${mark}${speaker}`]
+}
+
+const lineStarts = (block: string, speakers: SpeakerNames | undefined) => linesOf(block).flatMap((line) => lineStart(line, speakers))
 
 const spokenChars = (block: string) => linesOf(block).reduce((total, line) => total + line.replace(TIME_MARK, '').trim().length, 0)
 
 const unmarkedLines = (block: string) => linesOf(block).filter((line) => !TIME_MARK.test(line)).length
 
-function keepsOrderOf(rawMarks: string[], reviewedMarks: string[]) {
+function keepsOrderOf(rawStarts: string[], reviewedStarts: string[]) {
   let next = 0
-  for (const mark of reviewedMarks) {
-    next = rawMarks.indexOf(mark, next) + 1
+  for (const start of reviewedStarts) {
+    next = rawStarts.indexOf(start, next) + 1
     if (!next) return false
   }
   return true
 }
 
 // A block cut short loses its last lines, so the last mark has to be there; a comment in place of the transcript, or
-// before it, shows up as a line without a mark; a mark the raw block does not have was made up.
-function keepsTheMarks(rawBlock: string, reviewedBlock: string) {
-  const rawMarks = timeMarks(rawBlock)
-  const reviewedMarks = timeMarks(reviewedBlock)
+// before it, shows up as a line without a mark; a mark the raw block does not have was made up. A line whose speaker
+// was dropped, swapped or made up starts in a way no raw line does, so it fails like a made-up mark.
+function keepsTheLineStarts(rawBlock: string, reviewedBlock: string, speakers: SpeakerNames | undefined) {
+  const rawStarts = lineStarts(rawBlock, speakers)
+  const reviewedStarts = lineStarts(reviewedBlock, speakers)
   if (unmarkedLines(reviewedBlock) > unmarkedLines(rawBlock)) return false
-  if (reviewedMarks.at(0) !== rawMarks.at(0) || reviewedMarks.at(-1) !== rawMarks.at(-1)) return false
-  if (reviewedMarks.length < rawMarks.length * MIN_KEPT_LINES_RATIO) return false
-  return keepsOrderOf(rawMarks, reviewedMarks)
+  if (reviewedStarts.at(0) !== rawStarts.at(0) || reviewedStarts.at(-1) !== rawStarts.at(-1)) return false
+  if (reviewedStarts.length < rawStarts.length * MIN_KEPT_LINES_RATIO) return false
+  return keepsOrderOf(rawStarts, reviewedStarts)
 }
 
-export function isAcceptableReview(rawBlock: string, reviewedBlock: string) {
-  if (!keepsTheMarks(rawBlock, reviewedBlock)) return false
+/** `speakers` are the names saved with the meeting's transcript, when it says who spoke. */
+export function isAcceptableReview(rawBlock: string, reviewedBlock: string, speakers?: SpeakerNames) {
+  if (!keepsTheLineStarts(rawBlock, reviewedBlock, speakers)) return false
   return spokenChars(reviewedBlock) >= spokenChars(rawBlock) * MIN_KEPT_TEXT_RATIO
 }

@@ -24,6 +24,7 @@ export function readSettings(): Settings {
     llmFallbacks,
     llmProfiles: profilesOf('llm'),
     summaryLanguage: $<HTMLSelectElement>('#summary-language').value,
+    userName: $<HTMLInputElement>('#user-name').value,
   }
 }
 

@@ -40,6 +40,22 @@ test('a transcript becomes one paragraph per line, with its time mark', () => {
   )
 })
 
+test('a line that says who spoke keeps the speaker, set apart from what was said', () => {
+  const speakers = { me: 'Ana <b>', others: 'Participantes' }
+  const transcript = '[00:04] Ana <b>: Bom dia.\n[00:09] Participantes: Bom dia, Ana.\n[00:12] Resumindo: nada.\nParticipantes: sem marca'
+
+  assert.equal(
+    meetingHtml({ transcript, speakers }),
+    [
+      '<p class="line"><span class="time">[00:04]</span> <span><strong class="speaker">Ana &lt;b&gt;:</strong> Bom dia.</span></p>',
+      '<p class="line"><span class="time">[00:09]</span> <span><strong class="speaker">Participantes:</strong> Bom dia, Ana.</span></p>',
+      '<p class="line"><span class="time">[00:12]</span> Resumindo: nada.</p>',
+      '<p class="line">Participantes: sem marca</p>',
+    ].join('\n'),
+  )
+  assert.equal(meetingHtml({ transcript: '[00:09] Participantes: Bom dia.' }), '<p class="line"><span class="time">[00:09]</span> Participantes: Bom dia.</p>')
+})
+
 test('a list interrupted by a paragraph starts over as a new list', () => {
   assert.equal(meetingHtml({ summary: '## Tópicos\n- um\n- dois\nparágrafo\n1. três' }), '<h2>Tópicos</h2>\n<ul><li>um</li><li>dois</li></ul>\n<p>parágrafo</p>\n<ul><li>três</li></ul>')
 })

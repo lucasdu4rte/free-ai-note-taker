@@ -1,7 +1,9 @@
 import { t } from '../../../shared/i18n.ts'
 import { parseSummary, parseTranscript } from '../../../shared/notes.ts'
 import { excerptAround, matchRanges } from '../../../shared/search.ts'
-import type { MeetingInfo, MeetingSearchHit } from '../../../shared/types.ts'
+import { withSpeaker } from '../../../shared/speakers.ts'
+import type { SpeakerNames } from '../../../shared/speakers.ts'
+import type { MeetingInfo, MeetingSearchHit, MeetingSearchHits } from '../../../shared/types.ts'
 import { $, api, el } from '../dom.ts'
 import { countText, formatWhen, stepLabel, titleOf } from '../format.ts'
 import { isProcessing, runs, state } from '../state.ts'
@@ -75,10 +77,12 @@ function summaryLineText(line: string) {
   return title || sections[0]?.heading || sections[0]?.items[0]?.text || line
 }
 
-function hitRow(hit: MeetingSearchHit, query: string) {
+// The search looked at what was said, not at who said it, so the speaker's name comes before the excerpt and is never highlighted.
+function hitRow(hit: MeetingSearchHit, query: string, speakers: SpeakerNames | undefined) {
   if (hit.source !== 'transcript') return el('span', { className: 'row-hit' }, ...highlighted(excerptAround(summaryLineText(hit.text), query, HIT_CONTEXT_CHARS), query))
-  const [line = { time: '', text: hit.text }] = parseTranscript(hit.text)
-  return el('span', { className: 'row-hit' }, line.time ? el('time', { textContent: line.time }) : undefined, ...highlighted(excerptAround(line.text, query, HIT_CONTEXT_CHARS), query))
+  const [line = { time: '', text: hit.text }] = parseTranscript(hit.text, speakers)
+  const saidBy = withSpeaker('', line.speaker && speakers?.[line.speaker])
+  return el('span', { className: 'row-hit' }, line.time ? el('time', { textContent: line.time }) : undefined, saidBy, ...highlighted(excerptAround(line.text, query, HIT_CONTEXT_CHARS), query))
 }
 
 // The summary is what opens first, so only a match that exists nowhere but in the transcript takes the reader there.
@@ -88,11 +92,11 @@ function spotOf(hits: MeetingSearchHit[]): MeetingSpot | undefined {
   return spoken && { tab: 'transcript', line: spoken.line }
 }
 
-function resultRow(meeting: MeetingInfo, hits: MeetingSearchHit[], query: string) {
+function resultRow(meeting: MeetingInfo, { hits, speakers }: MeetingSearchHits, query: string) {
   const title = titleOf(meeting)
   // The title is already on the row, so it is not repeated as a line found in the summary.
   const lines = hits.filter((hit) => hit.source !== 'title' && summaryLineText(hit.text) !== title)
-  const details = lines.slice(0, MAX_HITS_SHOWN).map((hit) => hitRow(hit, query))
+  const details = lines.slice(0, MAX_HITS_SHOWN).map((hit) => hitRow(hit, query, speakers))
   return meetingRow(meeting, highlighted(title, query), details, () => openMeeting(meeting.id, spotOf(hits)))
 }
 
@@ -101,9 +105,9 @@ function announce(text: string) {
 }
 
 function renderSearch({ query, results, error }: ShownSearch) {
-  const found = results.flatMap(({ id, hits }) => {
-    const meeting = state.meetings.find((each) => each.id === id)
-    return meeting ? [resultRow(meeting, hits, query)] : []
+  const found = results.flatMap((result) => {
+    const meeting = state.meetings.find((each) => each.id === result.id)
+    return meeting ? [resultRow(meeting, result, query)] : []
   })
   if (found.length) {
     announce(countText('search.found', found.length))

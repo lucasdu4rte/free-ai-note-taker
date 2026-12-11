@@ -1,6 +1,7 @@
 // Pure code shared by the window (copying with formatting) and the main process (the PDF), so it must not import Node or DOM modules.
 import { parseSummary, parseTranscript } from './notes.ts'
-import type { SummarySection } from './notes.ts'
+import type { SummarySection, TranscriptLine } from './notes.ts'
+import type { SpeakerNames } from './speakers.ts'
 
 export interface MeetingHtmlParts {
   /** Shown instead of the title written in the summary. */
@@ -9,6 +10,8 @@ export interface MeetingHtmlParts {
   summary?: string
   transcript?: string
   transcriptHeading?: string
+  /** The names saved with the meeting, so each line of the transcript keeps who said it. */
+  speakers?: SpeakerNames
 }
 
 const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -38,18 +41,24 @@ function sectionHtml({ heading, items }: SummarySection) {
   return blocks
 }
 
-function transcriptHtml(transcript: string | undefined) {
-  return parseTranscript(transcript).map(({ time, text }) => `<p class="line">${time ? `<span class="time">[${escapeHtml(time)}]</span> ` : ''}${escapeHtml(text)}</p>`)
+// The name and what was said share one element, so a page that lays the line out in columns keeps them together.
+function saidHtml({ speaker, text }: TranscriptLine, speakers: SpeakerNames | undefined) {
+  if (!speaker || !speakers) return escapeHtml(text)
+  return `<span><strong class="speaker">${escapeHtml(speakers[speaker])}:</strong> ${escapeHtml(text)}</span>`
+}
+
+function transcriptHtml(transcript: string | undefined, speakers: SpeakerNames | undefined) {
+  return parseTranscript(transcript, speakers).map((line) => `<p class="line">${line.time ? `<span class="time">[${escapeHtml(line.time)}]</span> ` : ''}${saidHtml(line, speakers)}</p>`)
 }
 
 /**
  * The one place where a meeting's Markdown becomes HTML. Everything in it was written by an AI or heard by the speech
  * recognition, so every piece of text is escaped and the only tags are the ones built here.
  */
-export function meetingHtml({ title, subtitle, summary, transcript, transcriptHeading }: MeetingHtmlParts) {
+export function meetingHtml({ title, subtitle, summary, transcript, transcriptHeading, speakers }: MeetingHtmlParts) {
   const parsed = parseSummary(summary, untouched)
   const shownTitle = title ?? parsed.title
-  const lines = transcriptHtml(transcript)
+  const lines = transcriptHtml(transcript, speakers)
   return [
     ...(shownTitle ? [`<h1>${escapeHtml(shownTitle)}</h1>`] : []),
     ...(subtitle ? [`<p class="meta">${escapeHtml(subtitle)}</p>`] : []),

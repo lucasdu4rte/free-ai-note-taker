@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { _electron as electron } from 'playwright-core'
 import type { ElectronApplication, Page } from 'playwright-core'
 import { SAMPLE_RATE, encodeWav } from '../../src/main/processing/wav.ts'
+import { ACTIVITY_FRAME_SAMPLES, decodeActivityTrack } from '../../src/shared/activity-track.ts'
 import type { Settings } from '../../src/shared/types.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
@@ -296,6 +297,145 @@ test('still lists the meetings and readies Record when one area of the window ca
     assert.equal(startupErrors.length, 1)
     assert.match(startupErrors.join(), /^Could not load the preferences:/)
   })
+})
+
+const SPOKEN_ID = '2026-01-18 10-00-00'
+const SPOKEN_TRANSCRIPT = '[00:00] Lucas: Eu mando a proposta até sexta.\n[00:12] Participantes: Combinado, a gente revisa na segunda.\n[00:20] hm\n'
+
+function homeWithASpokenMeeting() {
+  const folder = homeWithOneMeeting()
+  const dir = meetingDirIn(folder, SPOKEN_ID)
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, 'transcricao.md'), SPOKEN_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'transcricao-bruta.md'), SPOKEN_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'falantes.json'), JSON.stringify({ me: 'Lucas', others: 'Participantes' }))
+  fs.writeFileSync(path.join(dir, 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 30)))
+  return folder
+}
+
+test('shows who said each line of the transcript, and keeps it when copying, searching and playing', async () => {
+  await launchedIn(homeWithASpokenMeeting(), async (window, startupErrors) => {
+    const lines = window.locator('#panel-transcript .line')
+    await window.locator('#tab-transcript').click()
+    await lines.first().waitFor()
+
+    assert.deepEqual(await lines.locator('.speaker').allTextContents(), ['Lucas', 'Participantes', ''])
+    assert.deepEqual(await lines.locator('.speaker').evaluateAll((tags) => tags.map((tag) => tag.className)), ['speaker me', 'speaker others', 'speaker'])
+    assert.deepEqual(await lines.locator('span:not(.speaker)').allTextContents(), ['Eu mando a proposta até sexta.', 'Combinado, a gente revisa na segunda.', 'hm'])
+
+    await window.locator('#panel-transcript .time-mark[aria-label*="00:12"]').click()
+    await window.locator('#panel-transcript .line.playing').getByText('Combinado, a gente revisa na segunda.').waitFor()
+    await window.evaluate("document.querySelector('#player').pause()")
+
+    await window.evaluate(`navigator.clipboard.write = async ([item]) => {
+      const flavours = await Promise.all(item.types.map(async (type) => [type, await (await item.getType(type)).text()]))
+      window.copied = Object.fromEntries(flavours)
+    }`)
+    await window.locator('#copy').click()
+    await window.locator('#meeting-status:not(:empty)').waitFor()
+    const copied = (await window.evaluate('window.copied')) as Record<string, string>
+    assert.equal(copied['text/plain'], SPOKEN_TRANSCRIPT)
+    assert.match(copied['text/html'] ?? '', /^<p class="line"><span class="time">\[00:00\]<\/span> <span><strong class="speaker">Lucas:<\/strong> Eu mando a proposta até sexta.<\/span><\/p>\n/)
+    assert.match(copied['text/html'] ?? '', /<p class="line"><span class="time">\[00:20\]<\/span> hm<\/p>$/)
+
+    await window.locator('#search').fill('proposta')
+    await window.locator('#meetings .row-hit').getByText('Lucas: Eu mando a').waitFor()
+    await window.locator('#meetings .row mark').getByText('proposta').first().click()
+    await window.locator('#panel-transcript .line.found').getByText('Eu mando a proposta até sexta.').waitFor()
+    await window.locator('#search').fill('participantes')
+    await window.locator('#meetings .empty').getByText('participantes').waitFor()
+
+    await window.locator('#search').press('Escape')
+    await window.locator('#meetings').getByText(MEETING_TITLE).click()
+    await window.locator('#tab-transcript').click()
+    await window.locator('#panel-transcript').getByText('O orçamento foi aprovado.').waitFor()
+    assert.equal(await window.locator('#panel-transcript .speaker').count(), 0)
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
+test('keeps the name typed in Seu nome, without what a name cannot have', async () => {
+  await launchedIn(homeWithOneMeeting(), async (window) => {
+    const savedName = async () => ((await window.evaluate('window.api.getSettings()')) as Settings).userName
+    await window.locator('button[data-view="settings"]').click()
+    await window.locator('button[data-page="recording"]').click()
+    const field = window.locator('#user-name')
+    assert.equal(await field.inputValue(), '')
+    assert.notEqual(await window.evaluate("document.querySelector('#user-name').labels[0].textContent"), '')
+
+    await field.fill('  Ana: <Souza>  ')
+    await field.press('Tab')
+    assert.equal(await field.inputValue(), 'Ana Souza')
+    for (let waited = 0; waited < 5000 && (await savedName()) !== 'Ana Souza'; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(await savedName(), 'Ana Souza')
+
+    await window.reload()
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    assert.equal(await window.locator('#user-name').inputValue(), 'Ana Souza')
+  })
+})
+
+const MIC_HEARD_SECONDS = 2
+const SYSTEM_HEARD_FROM_SECONDS = 2.5
+const RECORDED_SECONDS = 5
+const HEARD_DB = -40
+const WAV_HEADER_BYTES = 44
+// Stands in for the microphone and for the system audio, which no test machine can be asked for: a tone on the
+// first from the start, and a tone on the second once the first has stopped.
+const SOURCES_HEARD_IN_TURN = `(() => {
+  const context = new AudioContext()
+  const toneBetween = (frequency, from, to) => {
+    const tone = new OscillatorNode(context, { frequency })
+    const volume = new GainNode(context, { gain: 0 })
+    const heard = new MediaStreamAudioDestinationNode(context)
+    volume.gain.setValueAtTime(0.5, context.currentTime + from)
+    volume.gain.setValueAtTime(0, context.currentTime + to)
+    tone.connect(volume).connect(heard)
+    tone.start()
+    return heard.stream
+  }
+  navigator.mediaDevices.getUserMedia = async () => toneBetween(300, 0, ${MIC_HEARD_SECONDS})
+  navigator.mediaDevices.getDisplayMedia = async () => toneBetween(500, ${SYSTEM_HEARD_FROM_SECONDS}, 3600)
+})()`
+const AUDIO_CLOCK_RUNS = 'new Promise((resolve) => { const context = new AudioContext(); setTimeout(() => resolve(context.currentTime > 0), 500) })'
+
+const framesHeard = (levels: Float32Array) => [...levels].flatMap((level, frame) => (level > HEARD_DB ? [frame] : []))
+
+test('records next to the audio which source was heard when: the microphone first, the system audio after it', { skip: process.platform === 'linux' && 'no system audio capture' }, async (context) => {
+  const recordingHome = homeWithOneMeeting()
+  const recorder = await launch(recordingHome)
+  try {
+    const window = await mainWindow(recorder)
+    const errors: string[] = []
+    collectErrors(window, errors)
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    if (!(await window.evaluate(AUDIO_CLOCK_RUNS))) return context.skip('this machine has no audio clock to record with')
+    await recorder.evaluate(({ systemPreferences }) => {
+      systemPreferences.askForMediaAccess = async () => true
+    })
+    await window.evaluate(SOURCES_HEARD_IN_TURN)
+
+    await window.locator('#record').click()
+    await window.locator('#record.on').waitFor()
+    await new Promise((resolve) => setTimeout(resolve, RECORDED_SECONDS * 1000))
+    // Stopping from the button would go on to transcribe, and that downloads the speech models.
+    const id = (await window.evaluate('window.api.stopRecording()')) as string
+
+    const recorded = (name: string) => fs.readFileSync(path.join(meetingDirIn(recordingHome, id), name))
+    const track = decodeActivityTrack(recorded('quem-falou.bin'))
+    assert.ok(track)
+    const mic = framesHeard(track.mic)
+    const system = framesHeard(track.system)
+    const audioFrames = (recorded('audio.wav').length - WAV_HEADER_BYTES) / 2 / ACTIVITY_FRAME_SAMPLES
+    assert.ok(mic.length >= 10, `microphone heard in ${mic.length} frames`)
+    assert.ok(system.length >= 10, `system audio heard in ${system.length} frames`)
+    assert.ok((mic.at(-1) ?? 0) < (system[0] ?? 0), `microphone until frame ${mic.at(-1)}, system audio from frame ${system[0]}`)
+    assert.ok(Math.abs(track.mic.length - audioFrames) <= 5, `${track.mic.length} frames for ${audioFrames} frames of audio`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await recorder.close()
+    fs.rmSync(recordingHome, { recursive: true, force: true })
+  }
 })
 
 const INTERRUPTED_ID = '2026-01-16 10-00-00'

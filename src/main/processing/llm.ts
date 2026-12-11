@@ -1,6 +1,8 @@
 import { completeWithClaude, listClaudeModels } from './anthropic.ts'
 import { isAcceptableReview } from './review-check.ts'
 import { isContentLanguage, languageName, t } from '../../shared/i18n.ts'
+import { hasOwnName } from '../../shared/speakers.ts'
+import type { SpeakerNames } from '../../shared/speakers.ts'
 import type { LlmConfig, ModelListRequest, SettingsSection, TranscriptionConfig } from '../../shared/types.ts'
 
 export type OnStatus = (status: string) => void
@@ -61,6 +63,7 @@ interface GeminiModelEntry {
 const CLEANUP_PROMPT = `Você recebe um trecho de transcrição automática de uma reunião, com marcações de tempo [mm:ss].
 Corrija pontuação, maiúsculas, palavras reconhecidas errado (pelo contexto) e remova vícios de linguagem e repetições.
 Não resuma, não acrescente nada e não mude o sentido. Mantenha todas as linhas, cada uma com a sua marcação de tempo, e o idioma original.
+Quando a linha diz quem falou logo depois da marcação de tempo (como "Eu:" ou "Participantes:"), mantenha essa identificação exatamente como está, e não a acrescente às linhas que não a têm.
 Responda apenas com o texto corrigido.`
 
 // Sent when the first answer lost time marks or too much text.
@@ -94,6 +97,13 @@ const NOTES_PROMPT = `Você recebe uma parte da transcrição de uma reunião lo
 Anote em Markdown, no idioma da reunião, só o que aparece nesta parte: assuntos, decisões, tarefas (com responsável e prazo quando mencionados) e números citados.
 Seja breve, sem título nem introdução.`
 
+// Goes after the prompt of whoever reads the transcript itself, and only for a transcript that says who spoke.
+export function speakersInstruction(speakers: SpeakerNames | undefined) {
+  if (!speakers) return ''
+  const recordedBy = hasOwnName(speakers) ? `de ${speakers.me}, que gravou a reunião,` : 'de quem gravou a reunião'
+  return `\nNa transcrição, as linhas que começam com "${speakers.me}:" são falas ${recordedBy} e as que começam com "${speakers.others}:" são das outras pessoas: use isso para atribuir cada tarefa e cada decisão a quem de fato a assumiu.`
+}
+
 const CLEANUP_BLOCK_CHARS = 4000
 // About 15 minutes of talk: keeps every request under Groq's free per-minute token cap, small local context windows and the 30 s default limit.
 const SUMMARY_BLOCK_CHARS = 12_000
@@ -117,14 +127,14 @@ const keptRawStatus = (count: number) => t(count === 1 ? 'status.keptRaw.one' : 
 
 // Every reviewed block goes to `reviewed.store`, so a run that stops halfway is resumed instead of paid for again.
 // A block the AI cut short, summarized or answered with something else stays as the raw text, so nothing said is lost.
-export async function cleanTranscript(transcript: string, complete: Complete, onStatus?: OnStatus, reviewed = NOTHING_REVIEWED) {
+export async function cleanTranscript(transcript: string, complete: Complete, onStatus?: OnStatus, reviewed = NOTHING_REVIEWED, speakers?: SpeakerNames) {
   const blocks = splitIntoBlocks(transcript, CLEANUP_BLOCK_CHARS)
   const cleaned = reviewed.blocks.slice(0, blocks.length)
   const unrevised = (reviewed.unrevised ?? []).filter((index) => index < cleaned.length)
   for (let i = cleaned.length; i < blocks.length; i++) {
     const position = { i: i + 1, n: blocks.length }
     const keptSoFar = unrevised.length ? ` · ${keptRawStatus(unrevised.length)}` : ''
-    const review = await reviewBlock(blocks[i], complete, [`${t('status.cleaning', position)}${keptSoFar}`, `${t('status.cleaningAgain', position)}${keptSoFar}`], onStatus)
+    const review = await reviewBlock(blocks[i], complete, [`${t('status.cleaning', position)}${keptSoFar}`, `${t('status.cleaningAgain', position)}${keptSoFar}`], onStatus, speakers)
     if (review === undefined) unrevised.push(i)
     cleaned.push(review ?? blocks[i])
     reviewed.store(cleaned, unrevised)
@@ -133,21 +143,22 @@ export async function cleanTranscript(transcript: string, complete: Complete, on
   return cleaned.join('\n')
 }
 
-async function reviewBlock(block: string, complete: Complete, [label, retryLabel]: [string, string], onStatus?: OnStatus) {
+async function reviewBlock(block: string, complete: Complete, [label, retryLabel]: [string, string], onStatus?: OnStatus, speakers?: SpeakerNames) {
   const review = await complete(CLEANUP_PROMPT, block, label, onStatus)
-  if (isAcceptableReview(block, review)) return review
+  if (isAcceptableReview(block, review, speakers)) return review
   const secondReview = await complete(CLEANUP_RETRY_PROMPT, block, retryLabel, onStatus)
-  return isAcceptableReview(block, secondReview) ? secondReview : undefined
+  return isAcceptableReview(block, secondReview, speakers) ? secondReview : undefined
 }
 
 // language '' writes the summary in the language spoken in the meeting.
-export async function summarize(transcript: string, complete: Complete, onStatus?: OnStatus, language = '') {
+export async function summarize(transcript: string, complete: Complete, onStatus?: OnStatus, language = '', speakers?: SpeakerNames) {
   const prompt = summaryPrompt(language)
+  const whoSpoke = speakersInstruction(speakers)
   const blocks = splitIntoBlocks(transcript, SUMMARY_BLOCK_CHARS)
-  if (blocks.length <= 1) return complete(prompt, transcript, t('status.summarizing'), onStatus)
+  if (blocks.length <= 1) return complete(`${prompt}${whoSpoke}`, transcript, t('status.summarizing'), onStatus)
   const notes = []
   for (const [i, block] of blocks.entries()) {
-    notes.push(await complete(NOTES_PROMPT, block, t('status.summarizingPart', { i: i + 1, n: blocks.length }), onStatus))
+    notes.push(await complete(`${NOTES_PROMPT}${whoSpoke}`, block, t('status.summarizingPart', { i: i + 1, n: blocks.length }), onStatus))
   }
   return complete(prompt, notes.join('\n\n'), t('status.joiningSummary'), onStatus)
 }

@@ -1,4 +1,5 @@
 // Shapes that cross the process boundary (IPC) or are saved to disk. Pure types: no Node or DOM.
+import type { SpeakerNames } from './speakers.ts'
 
 export type Step = 'transcribe' | 'clean' | 'summarize'
 
@@ -30,6 +31,8 @@ export interface Settings {
   llmFallbacks: LlmConfig[]
   llmProfiles: Record<string, LlmConfig>
   summaryLanguage: string
+  /** What the user's own lines are called in a transcript. Empty, or missing in settings from before it existed, calls them "Me". */
+  userName?: string
 }
 
 export type SettingsSection = 'transcription' | 'llm'
@@ -56,6 +59,8 @@ export interface MeetingInfo {
 export interface MeetingContent {
   summary?: string
   transcript?: string
+  /** Present when the transcript says who spoke: the names its lines start with. */
+  speakers?: SpeakerNames
 }
 
 export interface MeetingDetails extends MeetingContent {
@@ -83,6 +88,7 @@ export interface MeetingSearchHits {
   id: string
   title: string
   hits: MeetingSearchHit[]
+  speakers?: SpeakerNames
 }
 
 export type MeetingMenuAction = 'rename' | 'toggle-lock' | 'delete'

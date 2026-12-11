@@ -63,6 +63,18 @@ test('read takes the id quoted or split by the shell and shows summary and trans
   assert.match(run(['read', RECORDING], library).out, /\(ainda sem resumo\)[\s\S]*\(ainda sem transcrição\)/)
 })
 
+test('read shows who said each line, and tells the names apart in JSON', () => {
+  const dir = notesFixture()
+  fs.writeFileSync(path.join(dir, PLANNING, 'transcricao.md'), '[00:01] Lucas: Bom dia\n[00:05] Participantes: Vamos falar do contrato')
+  fs.writeFileSync(path.join(dir, PLANNING, 'falantes.json'), '{"me":"Lucas","others":"Participantes"}')
+  const library = createMeetingLibrary(() => dir)
+
+  assert.match(run(['read', PLANNING], library).out, /# Transcrição\n\n\[00:01\] Lucas: Bom dia\n\[00:05\] Participantes: Vamos falar do contrato\n$/)
+  assert.deepEqual(JSON.parse(run(['read', PLANNING, '--json'], library).out).speakers, { me: 'Lucas', others: 'Participantes' })
+  assert.match(run(['search', 'contrato'], library).out, /\[00:05\] Participantes: Vamos falar do contrato/)
+  assert.equal(run(['search', 'lucas'], library).out, 'Nada encontrado.\n')
+})
+
 test('the CLI explains its usage and exits with an error code on bad input', () => {
   const library = createMeetingLibrary(notesFixture)
   assert.match(run([], library).out, /Comandos:/)

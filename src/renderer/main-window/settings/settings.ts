@@ -1,4 +1,5 @@
 import { UI_LANGUAGES, t } from '../../../shared/i18n.ts'
+import { cleanSpeakerName } from '../../../shared/speakers.ts'
 import { fillSelect } from '../combobox.ts'
 import { $, api } from '../dom.ts'
 import { sortedLanguageOptions } from '../language-options.ts'
@@ -77,12 +78,20 @@ export function initSettings() {
   document.querySelectorAll<HTMLElement>('.subnav-item').forEach((item) => (item.onclick = () => showSettingsPage(item.dataset.page!)))
   $('#audio-language').onchange = saveSoon
   $('#summary-language').onchange = saveSoon
+  $('#user-name').oninput = saveSoon
+  // The main process saves the name cleaned; leaving the field shows what was actually kept.
+  $('#user-name').onchange = () => showUserName($<HTMLInputElement>('#user-name').value)
+}
+
+function showUserName(name: string | undefined) {
+  $<HTMLInputElement>('#user-name').value = cleanSpeakerName(name)
 }
 
 export async function loadSettings() {
   const settings = await api.getSettings()
   await loadLocalModels()
   state.settingsSummaryLanguage = settings.summaryLanguage
+  showUserName(settings.userName)
   buildProviderGroups(settings)
   renderLanguageOptions()
   fillSelect($<HTMLSelectElement>('#audio-language'), [...$<HTMLSelectElement>('#audio-language').options], settings.transcription.language ?? '')

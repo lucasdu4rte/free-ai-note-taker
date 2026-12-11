@@ -44,6 +44,17 @@ test('the document carries the title, the date, the summary and then the transcr
   assert.match(html, /<p class="task">☑ Revisar o contrato<\/p>\n<h2>Transcrição<\/h2>\n<p class="line"><span class="time">\[00:01\]<\/span> Bom dia<\/p>/)
 })
 
+test('the document keeps who said each line', () => {
+  const { html } = meetingDocument(
+    meetingFixture({ 'transcricao.md': '[00:01] Lucas: Bom dia\n[00:05] Participantes: Bom dia, Lucas\n[00:09] hm', 'falantes.json': '{"me":"Lucas","others":"Participantes"}' }),
+    ID,
+  )
+
+  assert.match(html, /<p class="line"><span class="time">\[00:01\]<\/span> <span><strong class="speaker">Lucas:<\/strong> Bom dia<\/span><\/p>/)
+  assert.match(html, /<span><strong class="speaker">Participantes:<\/strong> Bom dia, Lucas<\/span>/)
+  assert.match(html, /<p class="line"><span class="time">\[00:09\]<\/span> hm<\/p>/)
+})
+
 test('the name the user gave the meeting wins over the title in the summary', () => {
   const { html, fileName } = meetingDocument(meetingFixture({ 'titulo.txt': 'Kickoff & alinhamento', 'resumo.md': '# Planejamento\n\ntexto' }), ID)
 

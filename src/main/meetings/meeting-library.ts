@@ -5,6 +5,7 @@ import { parseSummary, summaryPreview } from '../../shared/notes.ts'
 import { HEADER_BYTES, SAMPLE_RATE } from '../processing/wav.ts'
 import { t } from '../../shared/i18n.ts'
 import { foldText } from '../../shared/search.ts'
+import { parseSpeakerNames, withoutSpeaker } from '../../shared/speakers.ts'
 import type { MeetingContent, MeetingInfo, MeetingSearchHit, MeetingSearchHits, MeetingSearchResult, MeetingSearchSource } from '../../shared/types.ts'
 
 export interface MeetingLibrary {
@@ -21,7 +22,8 @@ export const audioSeconds = (file: string) => (fs.existsSync(file) ? (fs.statSyn
 
 export function readMeetingText(meetingDir: string): MeetingContent {
   const file = (name: string) => readIfExists(path.join(meetingDir, name))
-  return { summary: file(FILES.summary), transcript: file(FILES.transcript) ?? file(FILES.rawTranscript) }
+  const speakers = parseSpeakerNames(file(FILES.speakers))
+  return { summary: file(FILES.summary), transcript: file(FILES.transcript) ?? file(FILES.rawTranscript), ...(speakers && { speakers }) }
 }
 
 // hiddenIds names meetings that must not show yet, like the one being recorded.
@@ -63,13 +65,14 @@ export function createMeetingLibrary(notesDir: () => string, { hiddenIds = () =>
   function searchLines(query: string): MeetingSearchHits[] {
     const needle = foldText(String(query ?? '').trim())
     if (!needle) throw new Error(t('error.emptySearch'))
-    const hitsIn = (source: MeetingSearchSource, text: string): MeetingSearchHit[] =>
-      text.split('\n').flatMap((line, index) => (foldText(line).includes(needle) ? [{ source, line: index, text: line.trim() }] : []))
+    const hitsIn = (source: MeetingSearchSource, text: string, searched = (line: string) => line): MeetingSearchHit[] =>
+      text.split('\n').flatMap((line, index) => (foldText(searched(line)).includes(needle) ? [{ source, line: index, text: line.trim() }] : []))
     return list().flatMap((meeting) => {
-      const { summary = '', transcript = '' } = read(meeting.id)
+      const { summary = '', transcript = '', speakers } = read(meeting.id)
       if (!foldText(`${meeting.title}\n${summary}\n${transcript}`).includes(needle)) return []
-      const hits = [...hitsIn('title', meeting.title), ...hitsIn('summary', summary), ...hitsIn('transcript', transcript)]
-      return hits.length ? [{ id: meeting.id, title: meeting.title, hits: hits.slice(0, MAX_MATCHES_PER_MEETING) }] : []
+      const said = hitsIn('transcript', transcript, (line) => withoutSpeaker(line, speakers))
+      const hits = [...hitsIn('title', meeting.title), ...hitsIn('summary', summary), ...said]
+      return hits.length ? [{ id: meeting.id, title: meeting.title, hits: hits.slice(0, MAX_MATCHES_PER_MEETING), ...(speakers && { speakers }) }] : []
     })
   }
 

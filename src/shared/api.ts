@@ -84,6 +84,7 @@ export interface Api {
   deleteMeeting: (id: string) => Promise<void>
   startRecording: () => Promise<string>
   sendAudio: (samples: Float32Array) => void
+  sendActivity: (levels: Uint8Array) => void
   sendLevel: (level: number) => void
   stopRecording: () => Promise<string | null>
   onStopRecording: Listen<[reason: RecordingStopReason]>

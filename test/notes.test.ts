@@ -70,6 +70,19 @@ test('transcript lines keep their timestamps', () => {
   ])
 })
 
+test('transcript lines say who spoke only with the names saved for the meeting', () => {
+  const transcript = '[00:04] Eu: Bom dia.\n[00:09] Participantes: Oi: tudo bem?\n[00:12] Resumindo: nada.\n[00:15] eu: minúsculo\n[00:20] Eu:sem espaço'
+
+  assert.deepEqual(parseTranscript(transcript, { me: 'Eu', others: 'Participantes' }), [
+    { time: '00:04', speaker: 'me', text: 'Bom dia.' },
+    { time: '00:09', speaker: 'others', text: 'Oi: tudo bem?' },
+    { time: '00:12', text: 'Resumindo: nada.' },
+    { time: '00:15', text: 'eu: minúsculo' },
+    { time: '00:20', text: 'Eu:sem espaço' },
+  ])
+  assert.deepEqual(parseTranscript('[00:04] Eu: Bom dia.'), [{ time: '00:04', text: 'Eu: Bom dia.' }])
+})
+
 test('a step shows the current run when it has one, otherwise what is on disk', () => {
   assert.deepEqual(stepStates(['transcribe'], undefined), ['done', 'pending', 'pending'])
   assert.deepEqual(stepStates(STEPS, { step: 'clean', detail: 'Revisando o texto 1/3' }), ['done', 'running', 'pending'])
