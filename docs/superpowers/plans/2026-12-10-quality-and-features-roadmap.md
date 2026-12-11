@@ -6,12 +6,12 @@
 
 **Architecture:** São projetos independentes, feitos em ordem. A Fase 1 (base) vem primeiro para que cada funcionalidade já nasça tipada e no lugar certo. O código é dividido por ambiente de execução: `src/main` (Node: processo principal, worker e CLI), `src/renderer` (navegador: janela principal e flutuante), `src/preload` (ponte) e `src/shared` (código puro usado pelos dois lados, inclusive o contrato de IPC).
 
-**Tech Stack:** Electron 45, Node 24 (`node:test` roda os `.ts` direto, sem build), TypeScript 7 (`tsc` gera `dist/`, sem bundler), Biome (lint e formatação), Playwright (teste de fumaça do Electron).
+**Tech Stack:** Electron 45, Node 24 (`node:test` roda os `.ts` direto, sem build), TypeScript 7 (`tsc` gera `out/`, sem bundler), Biome (lint e formatação), Playwright (teste de fumaça do Electron).
 
 ## Global Constraints
 
 - `strict: true`, `erasableSyntaxOnly` e `verbatimModuleSyntax`: o mesmo arquivo roda no Node (testes) e compila com o `tsc`.
-- Imports relativos sempre com a extensão `.ts`; o `tsc` reescreve para `.js` em `dist/`.
+- Imports relativos sempre com a extensão `.ts`; o `tsc` reescreve para `.js` em `out/`.
 - `src/shared` não importa Node nem DOM. `src/renderer` não importa Node. O `tsconfig` de cada ambiente cobra isso.
 - Os testes existentes (168) continuam passando a cada tarefa.
 - Dependências de runtime não mudam; as novas são só de desenvolvimento.
@@ -22,17 +22,17 @@
 
 | Fase | Entrega | Estado |
 |---|---|---|
-| 1 | Base: TypeScript, pastas, CI nos PRs, lint, teste de fumaça, guia de contribuição | em andamento |
-| 2 | Qualidade pequena: configuração quebrada não derruba o app, conferir a revisão da IA, proteger gravação e processamento, retomar e notificar | pendente |
-| 3 | Funcionalidade pequena: busca no texto inteiro, clicar no tempo da transcrição, copiar formatado e exportar PDF | pendente |
-| 4 | Log e "copiar diagnóstico" | pendente |
-| 5 | Separar "Eu" e "Participantes" (gravação em dois canais) | pendente |
-| 6 | Modelos de ata, vocabulário e instrução extra | pendente |
-| 7 | Tela de tarefas de todas as reuniões | pendente |
-| 8 | Importar áudio ou vídeo | pendente |
-| 9 | Perguntar à reunião | pendente |
+| 1 | Base: TypeScript, pastas, CI nos PRs, lint, teste de fumaça, guia de contribuição | feito |
+| 2 | Qualidade pequena: configuração quebrada não derruba o app, conferir a revisão da IA, proteger gravação e processamento, retomar e notificar | feito |
+| 3 | Funcionalidade pequena: busca no texto inteiro, clicar no tempo da transcrição, copiar formatado e exportar PDF | feito |
+| 4 | Log e "copiar diagnóstico" | feito |
+| 5 | Separar "Eu" e "Participantes" (trilha de atividade do microfone e do som do sistema) | feito |
+| 6 | Modelos de ata, vocabulário e instrução extra | feito |
+| 7 | Tela de tarefas de todas as reuniões | feito |
+| 8 | Importar áudio ou vídeo | feito |
+| 9 | Perguntar à reunião | feito |
 
-Cada fase a partir da 2 ganha seu próprio plano curto antes de começar.
+Ainda sem conferência: Windows, o CI rodando no GitHub e o comportamento com serviços de IA reais.
 
 ## Fase 1 — Base
 

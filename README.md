@@ -8,9 +8,25 @@ Grava reuniões do Teams (ou Meet, Zoom, qualquer áudio do PC), transcreve e ge
 2. Ao parar, o app separa os trechos de fala (Silero VAD) e transcreve.
 3. Uma IA revisa o texto (pontuação, palavras erradas, vícios de linguagem) e escreve a ata: resumo, decisões, próximos passos com responsáveis e tópicos.
 
-Cada reunião vira uma pasta em `Documentos\Free AI Note Taker\<data hora>\` com `audio.wav`, `transcricao-bruta.md`, `transcricao.md` e `resumo.md` (e `titulo.txt`, se você renomear a reunião clicando no título). A reunião mostra o andamento de cada etapa (transcrição, revisão do texto e resumo). Se uma falhar (cota do plano grátis da IA, por exemplo), o erro aparece nela e **Tentar de novo** refaz só essa etapa e as seguintes, reaproveitando o que já ficou pronto.
+Cada reunião vira uma pasta em `Documentos\Free AI Note Taker\<data hora>\` com `audio.wav`, `transcricao-bruta.md`, `transcricao.md` e `resumo.md` (e `titulo.txt`, se você renomear a reunião clicando no título). A reunião mostra o andamento de cada etapa (transcrição, revisão do texto e resumo). Se uma falhar (cota do plano grátis da IA, por exemplo), o erro aparece nela e **Tentar de novo** refaz só essa etapa e as seguintes, reaproveitando o que já ficou pronto. Se o app fechar no meio, ele continua de onde parou na próxima abertura e avisa quando o resumo fica pronto.
+
+**Durante a gravação** o computador não entra em repouso, e o app avisa se o disco estiver acabando, se ficar muito tempo em silêncio ou se a gravação passar de 4 horas.
 
 Nas configurações dá para adicionar IAs reserva, que assumem o resto da reunião se a principal falhar ou passar do tempo limite (30 s por padrão, sem limite no Ollama), e reuniões longas são resumidas em partes de uns 15 minutos que depois viram uma única ata.
+
+## O que dá para fazer com as reuniões
+
+- **Quem falou:** a transcrição separa as suas falas ("Eu", ou o nome que você informar em Configurações > Gravação) das falas dos outros participantes, comparando o microfone com o som do computador. Funciona melhor com fone e com a transcrição local; os outros participantes aparecem como um grupo só.
+- **Tipo de reunião:** o resumo pode ser organizado para reunião geral, 1:1, daily, cliente ou vendas, e entrevista. O padrão fica em Configurações > Revisão e resumo, e cada reunião pode ter o seu.
+- **Nomes e termos:** uma lista de nomes de pessoas, empresas e siglas para a IA escrever certo, e instruções que valem para todo resumo ("liste as decisões primeiro", por exemplo).
+- **Perguntar:** a aba Perguntar responde perguntas sobre a reunião aberta, só com o que foi dito nela, e mostra o momento de cada informação.
+- **Tarefas:** a tela Tarefas junta os próximos passos de todas as reuniões. Marcar uma tarefa ali marca também no resumo.
+- **Busca:** a busca procura no título, no resumo e na transcrição de todas as reuniões, sem depender de acentos, e abre na linha encontrada (`Ctrl+F` ou `Cmd+F`).
+- **Ouvir um trecho:** clicar no tempo de uma linha da transcrição toca o áudio a partir dali.
+- **Copiar e exportar:** o botão Copiar leva o texto formatado para Teams, Outlook e Word, e a reunião pode ser salva em PDF.
+- **Importar áudio ou vídeo:** um arquivo MP3, M4A, WAV, MP4, MOV ou WebM de até 6 horas vira uma reunião, transcrita e resumida. Use o botão ao lado da busca, arraste o arquivo para a lista ou vá em Configurações > Backup e importação.
+
+**Se algo der errado:** Configurações > Sobre tem **Copiar diagnóstico** (versão, sistema e os últimos registros, sem chaves de API nem o conteúdo das reuniões) e **Abrir pasta dos logs**.
 
 **Backup e importação:** em Configurações > Backup e importação, conecte sua conta Google e o app copia cada reunião para a pasta "Free AI Note Taker" do seu Drive, sozinho, quando ela termina de processar e quando você muda algo nela (título, proteção, tarefas, idioma do resumo). O app só enxerga no Drive os arquivos que ele mesmo criou, e o áudio é opcional (~115 MB por hora de reunião). **Restaurar do Drive** traz de volta as reuniões que faltam neste computador, por exemplo depois de formatar ou trocar de PC: você escolhe quais, e as que você apagou aqui ficam de fora até pedir para mostrá-las. **Importar de uma pasta** copia reuniões de outra pasta (uma reunião ou uma pasta com várias) sem mexer nas que já existem.
 
@@ -20,6 +36,7 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 free-ai-notes list --json
 free-ai-notes search "contrato"
 free-ai-notes read "2026-11-10 14-30-00"
+free-ai-notes tasks
 ```
 
 ## Serviços suportados
