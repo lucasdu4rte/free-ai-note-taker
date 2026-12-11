@@ -2,6 +2,7 @@ import { t } from '../../../shared/i18n.ts'
 import { $, api, withLoading } from '../dom.ts'
 import { errorText, formatWhen, titleOf } from '../format.ts'
 import { runs, selectedMeeting, state } from '../state.ts'
+import { renderMeetingAsk } from './ask.ts'
 import { renderSummary, renderTab, renderTranscript, showMeetingSpot } from './content.ts'
 import type { MeetingSpot } from './content.ts'
 import { refreshList, renderList } from './list.ts'
@@ -9,26 +10,31 @@ import { renderSteps } from './processing.ts'
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
 import { renderMeetingSummaryLanguage } from './summary-language.ts'
+import { renderMeetingSummaryStyle } from './summary-style.ts'
 
 export async function showMeeting(id: string, spot?: MeetingSpot) {
   const meeting = state.meetings.find((m) => m.id === id)
   if (!meeting) return
   state.selectedId = id
-  const { summary, transcript, speakers, audioUrl, done, summaryLanguage } = await api.readMeeting(id)
+  const { summary, transcript, speakers, audioUrl, done, summaryLanguage, summaryStyle, questions } = await api.readMeeting(id)
   shown.summaryText = summary
   shown.transcriptText = transcript
   shown.speakers = speakers
   shown.doneSteps = done
   shown.summaryLanguage = summaryLanguage
+  shown.summaryStyle = summaryStyle
+  shown.questions = questions
   shown.hasAudio = Boolean(audioUrl)
   $('#meeting').hidden = false
   $('#title').textContent = titleOf(meeting)
   $('#meta').textContent = `${formatWhen(id)} · ${meeting.minutes} min`
   renderMeetingSummaryLanguage()
+  renderMeetingSummaryStyle()
   renderSteps()
   renderPlayer(audioUrl)
   renderSummary(id, summary)
   renderTranscript(transcript)
+  renderMeetingAsk()
   renderTab()
   if (spot) showMeetingSpot(spot)
   renderList()

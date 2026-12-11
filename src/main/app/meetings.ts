@@ -4,7 +4,9 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { t } from '../../shared/i18n.ts'
 import { toggleTask } from '../../shared/notes.ts'
+import { isMeetingSummaryStyle } from '../../shared/summary-writing.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
+import { readQuestions } from '../meetings/meeting-questions.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
 import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
@@ -95,6 +97,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       audioUrl: fs.existsSync(audio) ? pathToFileURL(audio).href : undefined,
       done: completedSteps(meetingDir(id)),
       summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
+      summaryStyle: readIfExists(path.join(meetingDir(id), FILES.summaryStyle))?.trim() ?? '',
+      questions: readQuestions(meetingDir(id)),
     }
   })
 
@@ -105,6 +109,16 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
     thenBackUp((_event: IpcMainInvokeEvent, id: string, choice: string) => {
       if (!isMeetingSummaryLanguage(choice)) throw new Error(t('error.invalidLanguage', { language: choice }))
       const file = path.join(meetingDir(id), FILES.summaryLanguage)
+      if (!choice) return fs.rmSync(file, { force: true })
+      fs.writeFileSync(file, choice)
+    }),
+  )
+
+  ipcMain.handle(
+    'meeting:summary-style',
+    thenBackUp((_event: IpcMainInvokeEvent, id: string, choice: string) => {
+      if (!isMeetingSummaryStyle(choice)) throw new Error(t('error.invalidSummaryStyle', { style: String(choice).slice(0, 40) }))
+      const file = path.join(meetingDir(id), FILES.summaryStyle)
       if (!choice) return fs.rmSync(file, { force: true })
       fs.writeFileSync(file, choice)
     }),

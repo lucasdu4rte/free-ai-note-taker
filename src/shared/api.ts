@@ -1,6 +1,7 @@
 // The IPC contract: everything the preload script exposes to the windows as `window.api`.
 // The preload implements this interface and the main process answers each channel in src/main.
 import type {
+  AskResult,
   AudioFileChoice,
   AudioPiecePart,
   BackupProgress,
@@ -120,6 +121,10 @@ export interface Api {
   meetingMenu: (id: string, canDelete: boolean, locked: boolean) => void
   lockMeeting: (id: string, locked: boolean) => Promise<void>
   setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>
+  setMeetingSummaryStyle: (id: string, choice: string) => Promise<void>
+  askMeeting: (id: string, question: string) => Promise<AskResult>
+  cancelAsking: (id: string) => void
+  clearMeetingQuestions: (id: string) => Promise<void>
   onMeetingMenuAction: Listen<[id: string, action: MeetingMenuAction]>
   openMeeting: (id: string) => Promise<string>
   /** Answers where the PDF was saved, or null when the user closed the dialog without choosing. */

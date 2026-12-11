@@ -1,6 +1,7 @@
 import { hasMessage, isContentLanguage, t } from './i18n.ts'
 import { DEFAULT_LOCAL_MODEL } from './local-models.ts'
 import { cleanSpeakerName } from './speakers.ts'
+import { DEFAULT_SUMMARY_STYLE, MAX_SUMMARY_INSTRUCTIONS_CHARS, MAX_VOCABULARY_TEXT_CHARS, isSummaryStyle } from './summary-writing.ts'
 import type { LlmConfig, Settings, TranscriptionConfig, TranscriptionMode } from './types.ts'
 
 interface Preset {
@@ -38,6 +39,9 @@ export const LLM_PRESETS: Presets = {
   'anthropic-compatible': { label: 'Anthropic Compatível', baseURL: '', model: '' },
 }
 
+/** The cloud services that answer nothing without an API key. */
+export const KEY_REQUIRED_PROVIDERS = new Set(['gemini', 'anthropic', 'openai', 'groq'])
+
 export const providerLabel = (presets: Presets, provider: string) => (hasMessage(`provider.${provider}`) ? t(`provider.${provider}`) : (presets[provider]?.label ?? provider))
 
 export function fromPreset(presets: Presets, provider: string): TranscriptionConfig {
@@ -58,7 +62,12 @@ export const DEFAULT_SETTINGS: Settings = {
   llmProfiles: {},
   summaryLanguage: '',
   userName: '',
+  summaryStyle: DEFAULT_SUMMARY_STYLE,
+  summaryInstructions: '',
+  vocabulary: '',
 }
+
+const savedText = (text: unknown, maxChars: number) => (typeof text === 'string' ? text.slice(0, maxChars) : '')
 
 /** Settings as an older version may have left them on disk. */
 export type SavedSettings = Pick<Settings, 'transcription' | 'llm'> & Partial<Settings>
@@ -75,5 +84,8 @@ export function withSettingsDefaults(saved: SavedSettings): Settings {
   if (saved.transcription.provider) transcriptionProfiles[saved.transcription.provider] = { ...saved.transcription }
   const summaryLanguage = isContentLanguage(saved.summaryLanguage) ? saved.summaryLanguage : ''
   const userName = cleanSpeakerName(saved.userName)
-  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName }
+  const summaryStyle = isSummaryStyle(saved.summaryStyle) ? saved.summaryStyle : DEFAULT_SUMMARY_STYLE
+  const summaryInstructions = savedText(saved.summaryInstructions, MAX_SUMMARY_INSTRUCTIONS_CHARS)
+  const vocabulary = savedText(saved.vocabulary, MAX_VOCABULARY_TEXT_CHARS)
+  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName, summaryStyle, summaryInstructions, vocabulary }
 }

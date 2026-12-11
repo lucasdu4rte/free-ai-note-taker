@@ -4,10 +4,12 @@ import { LLM_PRESETS, TRANSCRIPTION_PRESETS, providerLabel } from '../../../shar
 import type { Settings, SettingsSection } from '../../../shared/types.ts'
 import { $, api } from '../dom.ts'
 import { renderMeetingSummaryLanguage } from '../meetings/summary-language.ts'
+import { renderMeetingSummaryStyle } from '../meetings/summary-style.ts'
 import { showSaveState } from '../save-state.ts'
 import { state } from '../state.ts'
 import { groupOf, groupsOf, readConfig, selection } from './providers.ts'
 import type { ProviderRow } from './providers.ts'
+import { readSummaryWriting } from './summary-writing.ts'
 
 export const SAVE_DELAY_MS = 400
 let saveTimer: number | undefined
@@ -25,6 +27,7 @@ export function readSettings(): Settings {
     llmProfiles: profilesOf('llm'),
     summaryLanguage: $<HTMLSelectElement>('#summary-language').value,
     userName: $<HTMLInputElement>('#user-name').value,
+    ...readSummaryWriting(),
   }
 }
 
@@ -38,6 +41,8 @@ async function saveForm() {
   }
   state.settingsSummaryLanguage = settings.summaryLanguage
   renderMeetingSummaryLanguage()
+  state.settingsSummaryStyle = settings.summaryStyle
+  renderMeetingSummaryStyle()
   renderProviderLabels(settings)
   showSaveState(t('save.done'))
 }

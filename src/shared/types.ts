@@ -33,6 +33,12 @@ export interface Settings {
   summaryLanguage: string
   /** What the user's own lines are called in a transcript. Empty, or missing in settings from before it existed, calls them "Me". */
   userName?: string
+  /** One of SUMMARY_STYLES: the kind of meeting the summaries are organized for. */
+  summaryStyle: string
+  /** What the user asks of every summary, as typed. */
+  summaryInstructions: string
+  /** Names and terms as typed, one per line (see parseVocabulary). */
+  vocabulary: string
 }
 
 export type SettingsSection = 'transcription' | 'llm'
@@ -63,10 +69,22 @@ export interface MeetingContent {
   speakers?: SpeakerNames
 }
 
+/** A question the user asked about a meeting and the answer the AI gave from its transcript. `askedAt` is an ISO date. */
+export interface MeetingQuestion {
+  question: string
+  answer: string
+  askedAt: string
+}
+
+/** How asking ended. A failure of the AI services is not one of these: it rejects with the error. */
+export type AskResult = { status: 'answered'; exchange: MeetingQuestion } | { status: 'cancelled' } | { status: 'no-service' }
+
 export interface MeetingDetails extends MeetingContent {
   audioUrl?: string
   done: Step[]
   summaryLanguage: string
+  summaryStyle: string
+  questions: MeetingQuestion[]
 }
 
 export interface MeetingSearchResult {

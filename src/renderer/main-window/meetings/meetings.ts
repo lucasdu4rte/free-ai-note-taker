@@ -1,17 +1,21 @@
 import { $, api } from '../dom.ts'
 import { showView } from '../navigation.ts'
 import { state } from '../state.ts'
+import { initMeetingAsk } from './ask.ts'
 import { initMeetingContent } from './content.ts'
 import { initMeetingDetail, showMeeting, toggleLock } from './detail.ts'
 import { initMeetingList, refreshList } from './list.ts'
 import { initProcessing, processMeeting, resumeInterruptedMeetings } from './processing.ts'
 import { initMeetingSummaryLanguage } from './summary-language.ts'
+import { initMeetingSummaryStyle } from './summary-style.ts'
 
 export function initMeetings() {
   initMeetingList({ openMeeting: showMeeting })
   initProcessing({ reopenMeeting: showMeeting })
   initMeetingContent()
   initMeetingSummaryLanguage()
+  initMeetingSummaryStyle()
+  initMeetingAsk()
   initMeetingDetail()
   api.onMeetingMenuAction(async (id, action) => {
     if (action === 'toggle-lock') return toggleLock(id)

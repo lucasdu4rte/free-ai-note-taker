@@ -151,6 +151,19 @@ test('saves the open meeting as a PDF named after its day and title, in the fold
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
 })
 
+test('sends whoever asks about a meeting without an AI service set up to the page where one is set up', async () => {
+  await page.locator('#tab-ask').click()
+  await page.locator('#ask-input').fill('O que foi decidido?')
+  await page.locator('#ask-input').press('Enter')
+  await page.locator('#ask-log .ask-problem[role="alert"] button').click()
+  await page.locator('section[data-page="llm"]').waitFor({ state: 'visible' })
+
+  await page.locator('button[data-view="meetings"]').click()
+  assert.equal(await page.locator('#ask-input').inputValue(), 'O que foi decidido?')
+  assert.equal(await page.locator('#ask-log .ask-suggestions button').count(), 4)
+  assert.equal(fs.existsSync(path.join(home, 'documents', 'Free AI Note Taker', MEETING_ID, 'perguntas.json')), false)
+})
+
 test('gathers the tasks of every meeting in one view, where ticking one changes the meeting too', async () => {
   const summaryFile = path.join(home, 'documents', 'Free AI Note Taker', MEETING_ID, 'resumo.md')
   const savedSummary = () => fs.readFileSync(summaryFile, 'utf8')
@@ -744,10 +757,14 @@ function seedTranscribedMeeting(folder: string, id: string) {
   fs.writeFileSync(path.join(meetingDirIn(folder, id), 'transcricao-bruta.md'), TRANSCRIPT)
 }
 
-// Stands in for an OpenAI-compatible service: hands the transcript back as its review and a fixed summary for everything
-// else. While `silent`, it takes the requests and never answers, like a service that is slow when the app gets closed.
+const ASKED = 'O orçamento foi aprovado?'
+const ANSWER = '- Sim, o orçamento foi aprovado [00:12].'
+
+// Stands in for an OpenAI-compatible service: hands the transcript back as its review, a fixed answer to a question about a
+// meeting and a fixed summary for everything else. While `silent`, it takes the requests and never answers, like a service
+// that is slow when the app gets closed.
 async function fakeAiService() {
-  const service = { silent: false, requests: [] as string[], url: '', close }
+  const service = { silent: false, requests: [] as string[], instructions: [] as string[], questions: [] as string[], url: '', close }
   const unanswered: http.ServerResponse[] = []
   const server = http.createServer((request, response) => {
     // The settings page asks the service which models it has.
@@ -757,9 +774,13 @@ async function fakeAiService() {
     request.on('end', () => {
       const { messages } = JSON.parse(body) as { messages: { content: string }[] }
       const isReview = messages[0].content.includes('transcrição automática')
-      service.requests.push(isReview ? 'review' : 'summary')
+      const isQuestion = messages[0].content.includes('responde perguntas')
+      service.instructions.push(messages[0].content)
+      if (isQuestion) service.questions.push(messages[1].content)
+      else service.requests.push(isReview ? 'review' : 'summary')
       if (service.silent) return unanswered.push(response)
-      response.end(JSON.stringify({ choices: [{ message: { content: isReview ? messages[1].content : `# ${RESUMED_TITLE}\n\n## Resumo\n\n- Retomada.\n` } }] }))
+      const written = isReview ? messages[1].content : `# ${RESUMED_TITLE}\n\n## Resumo\n\n- Retomada.\n`
+      response.end(JSON.stringify({ choices: [{ message: { content: isQuestion ? ANSWER : written } }] }))
     })
   })
   function close() {
@@ -778,6 +799,149 @@ async function waitUntil(isTrue: () => boolean, what: string) {
   }
   assert.fail(`Timed out waiting for ${what}`)
 }
+
+function useFakeAiService(folder: string, url: string) {
+  fs.mkdirSync(path.join(folder, 'userData'), { recursive: true })
+  fs.writeFileSync(path.join(folder, 'userData', 'settings.json'), JSON.stringify({ transcription: { provider: 'local' }, llm: { provider: 'custom', baseURL: url, model: 'fake', apiKey: '' } }))
+}
+
+async function openAskTab(window: Page) {
+  await window.locator('#meetings').getByText(MEETING_TITLE).click()
+  await window.locator('#tab-ask').click()
+  await window.locator('#panel-ask').waitFor({ state: 'visible' })
+}
+
+const VOCABULARY = `Kubernetes: cubernetes\n${'x'.repeat(80)}`
+const SUMMARY_INSTRUCTIONS = 'Liste as decisões primeiro'
+
+// The selects of the window are hidden behind a list of their own, so an option is picked where the user picks it.
+async function pickOption(window: Page, select: string, value: string) {
+  const position = (await window.evaluate(`[...document.querySelector('${select}').options].findIndex((option) => option.value === '${value}')`)) as number
+  await window.locator(`.combo:has(+ ${select}) .combo-trigger`).click()
+  await window.locator(`.combo:has(+ ${select}) .combo-option`).nth(position).click()
+}
+
+test('writes the summary as the kind of meeting, with the names and the instructions typed in the settings', async () => {
+  const ai = await fakeAiService()
+  const writingHome = homeWithOneMeeting()
+  const savedSettings = () => JSON.parse(fs.readFileSync(path.join(writingHome, 'userData', 'settings.json'), 'utf8')) as Partial<Settings>
+  const styleFile = path.join(meetingDirIn(writingHome, MEETING_ID), 'tipo-de-reuniao.txt')
+  useFakeAiService(writingHome, ai.url)
+  const launched = await launch(writingHome)
+  try {
+    const window = await mainWindow(launched)
+    const errors: string[] = []
+    collectErrors(window, errors)
+    await window.locator('button[data-view="settings"]').click()
+    await window.locator('button[data-page="llm"]').click()
+    await pickOption(window, '#summary-style', 'standup')
+    await window.locator('#vocabulary').fill(VOCABULARY)
+    await window.locator('#vocabulary-status.warn').getByText('60').waitFor()
+    await window.locator('#summary-instructions').fill(SUMMARY_INSTRUCTIONS)
+    await waitUntil(() => savedSettings().summaryInstructions === SUMMARY_INSTRUCTIONS, 'the settings to be saved')
+    assert.deepEqual([savedSettings().summaryStyle, savedSettings().vocabulary], ['standup', VOCABULARY])
+
+    await window.locator('button[data-view="meetings"]').click()
+    assert.equal(await window.locator('.combo:has(+ #meeting-summary-style) .combo-trigger').textContent(), await window.evaluate("document.querySelector('#meeting-summary-style').options[0].text"))
+    await pickOption(window, '#meeting-summary-style', 'client')
+    await window.locator('#title').getByText(RESUMED_TITLE).waitFor()
+
+    assert.equal(fs.readFileSync(styleFile, 'utf8').trim(), 'client')
+    assert.deepEqual(ai.requests, ['summary'])
+    assert.match(ai.instructions[0], /## Objeções e dúvidas\n/)
+    assert.match(ai.instructions[0], /## Próximos passos\n- \[ \] /)
+    assert.match(ai.instructions[0], /<vocabulario>\nKubernetes ← cubernetes\n<\/vocabulario>/)
+    assert.ok(ai.instructions[0].includes(`<preferencias>\n${SUMMARY_INSTRUCTIONS}\n</preferencias>`), ai.instructions[0])
+    assert.equal(await window.evaluate("document.querySelector('#meeting-summary-style').value"), 'client')
+    assert.deepEqual(errors, [])
+  } finally {
+    await launched.close()
+    ai.close()
+    fs.rmSync(writingHome, { recursive: true, force: true })
+  }
+})
+
+test('answers a question about the meeting with a time mark that plays, keeps it for the next start and clears it', async () => {
+  const ai = await fakeAiService()
+  const askHome = homeWithOneMeeting()
+  const questionsFile = path.join(meetingDirIn(askHome, MEETING_ID), 'perguntas.json')
+  fs.writeFileSync(path.join(meetingDirIn(askHome, MEETING_ID), 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 30)))
+  useFakeAiService(askHome, ai.url)
+  try {
+    const asking = await launch(askHome)
+    try {
+      const window = await mainWindow(asking)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await openAskTab(window)
+      assert.equal(await window.locator('#ask-log .ask-suggestions button').count(), 4)
+      assert.equal(await window.locator('#ask-clear').isHidden(), true)
+
+      ai.silent = true
+      await window.locator('#ask-input').fill(ASKED)
+      await window.locator('#ask-input').press('Enter')
+      await window.locator('#ask-log .ask-waiting').waitFor()
+      assert.equal(await window.locator('#ask-input').isDisabled(), true)
+      assert.equal(await window.locator('#ask-send').isHidden(), true)
+      await waitUntil(() => ai.questions.length > 0, 'the question to reach the service')
+      await window.locator('#ask-cancel').click()
+      await window.locator('#ask-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-input').inputValue(), ASKED)
+      assert.equal(await window.locator('#ask-input').isEnabled(), true)
+      assert.equal(fs.existsSync(questionsFile), false)
+
+      ai.silent = false
+      await window.locator('#ask-send').click()
+      await window.locator('#ask-log h2').getByText(ASKED).waitFor()
+      await window.locator('#ask-log li').getByText('Sim, o orçamento foi aprovado').waitFor()
+      assert.equal(await window.locator('#ask-input').inputValue(), '')
+      assert.match(ai.questions[1], /<transcricao>\n\[00:00\] Vamos começar pelo orçamento\.\n\[00:12\] O orçamento foi aprovado\.\n<\/transcricao>/)
+      assert.ok(ai.questions[1].includes(`<pergunta>\n${ASKED}\n</pergunta>`), ai.questions[1])
+
+      await window.locator('#ask-log .time-mark[aria-label*="00:12"]').click()
+      await window.locator('#panel-transcript .line.playing').waitFor({ state: 'attached' })
+      assert.deepEqual(await window.evaluate("[document.querySelector('#player').currentTime >= 12, document.querySelector('#player').paused]"), [true, false])
+      await window.evaluate("document.querySelector('#player').pause()")
+      assert.deepEqual(
+        (JSON.parse(fs.readFileSync(questionsFile, 'utf8')) as { question: string; answer: string }[]).map(({ question, answer }) => [question, answer]),
+        [[ASKED, ANSWER]],
+      )
+
+      await window.evaluate("navigator.clipboard.write = ([item]) => (window.copied = item.getType('text/plain').then((blob) => blob.text()))")
+      await window.locator('#copy').click()
+      assert.equal(await window.evaluate('window.copied'), `${ASKED}\n${ANSWER}`)
+
+      await window.locator('#ask-input').fill('E quem aprovou?')
+      await window.locator('#ask-input').press('Enter')
+      await window.locator('#ask-log .card').nth(1).locator('.time-mark').waitFor()
+      assert.ok(ai.questions[2].includes(`<conversa>\nPergunta: ${ASKED}\nResposta: ${ANSWER}`), ai.questions[2])
+      assert.deepEqual(errors, [])
+    } finally {
+      await asking.close()
+    }
+
+    const nextStart = await launch(askHome)
+    try {
+      const window = await mainWindow(nextStart)
+      await openAskTab(window)
+      assert.equal(await window.locator('#ask-log .card').count(), 2)
+      await window.locator('#ask-log .card').first().getByText('Sim, o orçamento foi aprovado').waitFor()
+      await window.locator('#ask-log .card').first().locator('.time-mark[aria-label*="00:12"]').waitFor()
+
+      window.once('dialog', (dialog) => dialog.accept())
+      await window.locator('#ask-clear').click()
+      await window.locator('#ask-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-log h2').count(), 0)
+      assert.equal(await window.locator('#ask-clear').isHidden(), true)
+      assert.equal(fs.existsSync(questionsFile), false)
+    } finally {
+      await nextStart.close()
+    }
+  } finally {
+    ai.close()
+    fs.rmSync(askHome, { recursive: true, force: true })
+  }
+})
 
 test('picks up on the next start a meeting whose processing was cut short by closing the app', async () => {
   const ai = await fakeAiService()

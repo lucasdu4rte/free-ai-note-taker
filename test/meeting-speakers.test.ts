@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import sherpa from 'sherpa-onnx-node'
-import { completeWithFallback, speakersInstruction, summarize } from '../src/main/processing/llm.ts'
+import { completeWithFallback, speakersInstruction, summarize, summaryPrompt } from '../src/main/processing/llm.ts'
 import { FILES, formatTime, processMeeting, speakerLanguageFor, transcribe, transcriptText } from '../src/main/processing/pipeline.ts'
 import { SAMPLE_RATE, encodeWav } from '../src/main/processing/wav.ts'
 import { ACTIVITY_FRAME_SAMPLES, activityHeader, decodeActivityTrack, levelByte } from '../src/shared/activity-track.ts'
@@ -201,7 +201,7 @@ test('a long meeting tells who is who to each part it takes notes of, not to the
   const transcript = Array.from({ length: 150 }, (_, i) => line(i)).join('\n')
   const complete = completeWithFallback([{ provider: 'custom', baseURL: server.url, model: 'm' }] as LlmConfig[])
 
-  await summarize(transcript, complete, undefined, '', SPEAKERS)
+  await summarize(transcript, complete, undefined, '', { summary: summaryPrompt(''), notesGuidance: '', transcriptGuidance: speakersInstruction(SPEAKERS) })
 
   const toldWhoIsWho = systems.map((system) => system.includes('as linhas que começam com "Eu:"'))
   assert.ok(systems.length > 2)

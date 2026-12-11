@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { withSettingsDefaults } from '../src/shared/presets.ts'
+import { DEFAULT_SETTINGS, withSettingsDefaults } from '../src/shared/presets.ts'
 import type { SavedSettings } from '../src/shared/presets.ts'
 
 const settingsFromDisk = (saved: object) => withSettingsDefaults(saved as SavedSettings)
@@ -72,4 +72,21 @@ test('the name of the user is kept trimmed and without what could break a transc
   assert.equal(nameFrom('x'.repeat(200))?.length, 40)
   assert.equal(nameFrom('123'), '')
   assert.equal(nameFrom(42), '')
+})
+
+test('the kind of meeting, the vocabulary and the instructions are kept, and settings saved before they existed get none', () => {
+  const older = settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' } })
+  const saved = settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, summaryStyle: 'client', vocabulary: 'Acme: acmi\nCarla', summaryInstructions: 'tom informal' })
+
+  assert.deepEqual([older.summaryStyle, older.vocabulary, older.summaryInstructions], ['general', '', ''])
+  assert.deepEqual([saved.summaryStyle, saved.vocabulary, saved.summaryInstructions], ['client', 'Acme: acmi\nCarla', 'tom informal'])
+  assert.deepEqual([DEFAULT_SETTINGS.summaryStyle, DEFAULT_SETTINGS.vocabulary, DEFAULT_SETTINGS.summaryInstructions], ['general', '', ''])
+})
+
+test('a kind of meeting this version does not know, or text that is not text or is too long, falls back to what is safe', () => {
+  const settings = settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, summaryStyle: 'from-a-newer-version', vocabulary: ['Acme'], summaryInstructions: 'x'.repeat(5000) })
+
+  assert.equal(settings.summaryStyle, 'general')
+  assert.equal(settings.vocabulary, '')
+  assert.equal(settings.summaryInstructions.length, 500)
 })

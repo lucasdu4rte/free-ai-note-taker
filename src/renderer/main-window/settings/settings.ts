@@ -11,6 +11,7 @@ import { setStatus } from './provider-status.ts'
 import { allGroups, buildProviderGroups, form, toggleAdvanced, toggleSecret } from './providers.ts'
 import type { ProviderRow } from './providers.ts'
 import { renderProviderLabels, saveSoon } from './save.ts'
+import { initSummaryWriting, loadSummaryWriting } from './summary-writing.ts'
 import { initTestConnection, showTestResult, testGroup } from './test-connection.ts'
 import { initLocalModels, loadLocalModels, renderTranscriptionList, selectTranscription } from './transcription.ts'
 
@@ -78,6 +79,7 @@ export function initSettings() {
   document.querySelectorAll<HTMLElement>('.subnav-item').forEach((item) => (item.onclick = () => showSettingsPage(item.dataset.page!)))
   $('#audio-language').onchange = saveSoon
   $('#summary-language').onchange = saveSoon
+  initSummaryWriting(saveSoon)
   $('#user-name').oninput = saveSoon
   // The main process saves the name cleaned; leaving the field shows what was actually kept.
   $('#user-name').onchange = () => showUserName($<HTMLInputElement>('#user-name').value)
@@ -92,6 +94,8 @@ export async function loadSettings() {
   await loadLocalModels()
   state.settingsSummaryLanguage = settings.summaryLanguage
   showUserName(settings.userName)
+  state.settingsSummaryStyle = settings.summaryStyle
+  loadSummaryWriting(settings)
   buildProviderGroups(settings)
   renderLanguageOptions()
   fillSelect($<HTMLSelectElement>('#audio-language'), [...$<HTMLSelectElement>('#audio-language').options], settings.transcription.language ?? '')

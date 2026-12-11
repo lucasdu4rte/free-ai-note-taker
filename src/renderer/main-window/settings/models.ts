@@ -1,4 +1,5 @@
 import { t } from '../../../shared/i18n.ts'
+import { KEY_REQUIRED_PROVIDERS } from '../../../shared/presets.ts'
 import { comboboxOf, syncCombobox } from '../combobox.ts'
 import { api } from '../dom.ts'
 import { countText, errorText } from '../format.ts'
@@ -8,7 +9,6 @@ import type { ProviderRow, ProviderStatus } from './providers.ts'
 import { SAVE_DELAY_MS } from './save.ts'
 import { localStatus } from './transcription.ts'
 
-const KEY_REQUIRED_PROVIDERS = new Set(['gemini', 'anthropic', 'openai', 'groq'])
 const INVALID_KEY_ERROR = /^HTTP (400|401|403)\b/
 const NO_MODELS_ENDPOINT_ERROR = /^HTTP (404|405|501)\b/
 export const modelsKeyOf = (group: ProviderRow) => {

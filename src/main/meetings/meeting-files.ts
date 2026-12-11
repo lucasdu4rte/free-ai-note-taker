@@ -15,6 +15,8 @@ export const FILES = {
   title: 'titulo.txt',
   lock: 'protegida.txt',
   summaryLanguage: 'idioma-do-resumo.txt',
+  summaryStyle: 'tipo-de-reuniao.txt',
+  questions: 'perguntas.json',
 }
 
 export function readIfExists(filePath: string) {

@@ -15,6 +15,7 @@ interface State {
   selectedId: string | undefined
   recording: Recording | undefined
   settingsSummaryLanguage: string
+  settingsSummaryStyle: string
   uiLanguagePreference: string
 }
 
@@ -23,6 +24,7 @@ export const state: State = {
   selectedId: undefined,
   recording: undefined,
   settingsSummaryLanguage: '',
+  settingsSummaryStyle: '',
   uiLanguagePreference: 'system',
 }
 

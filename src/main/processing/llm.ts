@@ -15,7 +15,8 @@ export interface RequestLimits {
 }
 
 export type LlmRequestConfig = LlmConfig & RequestLimits
-export type TranscriptionRequestConfig = TranscriptionConfig & RequestLimits
+/** `expectedWords` is a hint of names and terms the audio may bring, for the services that take one. */
+export type TranscriptionRequestConfig = TranscriptionConfig & RequestLimits & { expectedWords?: string }
 
 /** Asks the services in line, as returned by `completeWithFallback`. `label` is the status shown while waiting. */
 export type Complete = (system: string, text: string, label: string, onStatus?: OnStatus) => Promise<string>
@@ -25,6 +26,14 @@ export interface ReviewedBlocks {
   blocks: string[]
   unrevised?: number[]
   store: (blocks: string[], unrevised: number[]) => void
+}
+
+/** The instructions of the summary step: `summary` writes it, `notesGuidance` goes after the instructions for each part of a long meeting. */
+export interface SummaryPrompts {
+  summary: string
+  notesGuidance: string
+  /** Goes after the instructions of the requests that read the transcript itself, which the one that joins the notes of a long meeting does not. */
+  transcriptGuidance?: string
 }
 
 /** An error for an HTTP answer that was not ok. A failure with no answer at all (timeout, dropped connection) is not one. */
@@ -151,14 +160,14 @@ async function reviewBlock(block: string, complete: Complete, [label, retryLabel
 }
 
 // language '' writes the summary in the language spoken in the meeting.
-export async function summarize(transcript: string, complete: Complete, onStatus?: OnStatus, language = '', speakers?: SpeakerNames) {
-  const prompt = summaryPrompt(language)
-  const whoSpoke = speakersInstruction(speakers)
+export async function summarize(transcript: string, complete: Complete, onStatus?: OnStatus, language = '', prompts: SummaryPrompts = { summary: summaryPrompt(language), notesGuidance: '' }) {
+  const prompt = prompts.summary
+  const transcriptGuidance = prompts.transcriptGuidance ?? ''
   const blocks = splitIntoBlocks(transcript, SUMMARY_BLOCK_CHARS)
-  if (blocks.length <= 1) return complete(`${prompt}${whoSpoke}`, transcript, t('status.summarizing'), onStatus)
+  if (blocks.length <= 1) return complete(`${prompt}${transcriptGuidance}`, transcript, t('status.summarizing'), onStatus)
   const notes = []
   for (const [i, block] of blocks.entries()) {
-    notes.push(await complete(`${NOTES_PROMPT}${whoSpoke}`, block, t('status.summarizingPart', { i: i + 1, n: blocks.length }), onStatus))
+    notes.push(await complete(`${NOTES_PROMPT}${prompts.notesGuidance}${transcriptGuidance}`, block, t('status.summarizingPart', { i: i + 1, n: blocks.length }), onStatus))
   }
   return complete(prompt, notes.join('\n\n'), t('status.joiningSummary'), onStatus)
 }

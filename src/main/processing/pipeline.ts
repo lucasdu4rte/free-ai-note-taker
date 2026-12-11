@@ -7,7 +7,8 @@ import { VAD_FILES, ensureModels, localAsrFiles } from './models.ts'
 import { localModel } from '../../shared/local-models.ts'
 import { speechSegments, transcribeCloud, transcribeLocal } from './transcribe.ts'
 import { labelSpeakers } from './speaker-labels.ts'
-import { cleanTranscript, completeWithFallback, summarize, withTestLimits } from './llm.ts'
+import { cleanTranscript, completeWithFallback, speakersInstruction, summarize, withTestLimits } from './llm.ts'
+import { processingGuidance, withGuidance } from './summary-prompts.ts'
 import { encodeWav, repairWavHeader } from './wav.ts'
 import { STEPS, parseTranscript } from '../../shared/notes.ts'
 import { getLocale, isContentLanguage, t } from '../../shared/i18n.ts'
@@ -86,21 +87,22 @@ export async function processMeeting(
   const file = (name: string) => path.join(dir, name)
   const read = (step: Step) => fs.readFileSync(file(STEP_OUTPUTS[step]), 'utf8')
   const summaryLanguage = summaryLanguageFor(readIfExists(file(FILES.summaryLanguage))?.trim(), settings.summaryLanguage)
+  const guidance = processingGuidance(settings, readIfExists(file(FILES.summaryStyle))?.trim(), summaryLanguage)
   const speakers = () => speakerNames(speakerLanguageFor(settings.transcription.language, summaryLanguage, getLocale()), settings.userName)
   // The names the transcript on disk was written with, which are not the ones above after the user changes their name.
   const savedSpeakers = () => parseSpeakerNames(readIfExists(file(FILES.speakers)))
   const complete = completeWithFallback([settings.llm, ...settings.llmFallbacks].map((config) => ({ ...config, signal })))
   const run: Record<Step, (report: OnStatus) => Promise<string>> = {
     transcribe: async (report) => {
-      const raw = await transcribeAudio(file(FILES.audio), { ...settings.transcription, speakers: speakers() }, modelsDir, report, signal)
+      const raw = await transcribeAudio(file(FILES.audio), { ...settings.transcription, speakers: speakers(), expectedWords: guidance.expectedWords }, modelsDir, report, signal)
       if (!raw) throw new Error(t('error.noSpeech'))
       return raw
     },
     clean: (report) => {
       const rawTranscript = read('transcribe')
-      return cleanTranscript(rawTranscript, complete, report, reviewedBlocks(file(FILES.cleanProgress), rawTranscript), savedSpeakers())
+      return cleanTranscript(rawTranscript, withGuidance(complete, guidance.vocabulary), report, reviewedBlocks(file(FILES.cleanProgress), rawTranscript), savedSpeakers())
     },
-    summarize: (report) => summarize(read('clean'), complete, report, summaryLanguage, savedSpeakers()),
+    summarize: (report) => summarize(read('clean'), complete, report, summaryLanguage, { ...guidance.summary, transcriptGuidance: speakersInstruction(savedSpeakers()) }),
   }
   for (const step of STEPS.slice(STEPS.indexOf(from))) {
     signal?.throwIfAborted()

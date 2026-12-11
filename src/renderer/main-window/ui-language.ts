@@ -17,6 +17,7 @@ import { loadModels } from './settings/models.ts'
 import { allGroups, form, renderProviderRow } from './settings/providers.ts'
 import { readSettings, renderProviderLabels } from './settings/save.ts'
 import { renderLanguageOptions } from './settings/settings.ts'
+import { redrawSummaryWriting } from './settings/summary-writing.ts'
 import { testLabel } from './settings/test-connection.ts'
 import { renderTranscriptionList } from './settings/transcription.ts'
 import { redrawShortcut } from './shortcut.ts'
@@ -55,6 +56,7 @@ function applyUiLanguage(locale: string) {
   translateStatic($<HTMLTemplateElement>('#provider-template').content)
   allGroups().forEach(renderProviderRow)
   renderLanguageOptions()
+  redrawSummaryWriting()
   renderTranscriptionList()
   renderLlmList()
   allGroups().forEach(loadModels)

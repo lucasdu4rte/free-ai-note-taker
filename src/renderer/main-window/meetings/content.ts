@@ -1,5 +1,6 @@
 import { t } from '../../../shared/i18n.ts'
 import { meetingHtml } from '../../../shared/meeting-html.ts'
+import { questionsText } from '../../../shared/meeting-questions.ts'
 import { parseSummary, parseTranscript, splitTimeMarks, timeMarkSeconds, transcriptRowOfLine } from '../../../shared/notes.ts'
 import type { SummarySection, TranscriptLine } from '../../../shared/notes.ts'
 import { $, api, el } from '../dom.ts'
@@ -8,7 +9,7 @@ import { bringIntoView, initPlayback, markPlayingLine, timeMark } from './playba
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
 
-type MeetingTab = 'summary' | 'transcript'
+type MeetingTab = 'summary' | 'transcript' | 'ask'
 /** Where a search result opens the meeting: on its summary, or on the line of the transcript that was found. */
 export type MeetingSpot = { tab: 'summary' } | { tab: 'transcript'; line: number }
 type TaskItem = Extract<SummarySection['items'][number], { kind: 'task' }>
@@ -55,7 +56,7 @@ function taskRow(id: string, item: TaskItem) {
 }
 
 // A summary may quote the transcript's time marks; without the audio there is nothing for them to play.
-function withTimeMarks(text: string) {
+export function withTimeMarks(text: string) {
   if (!shown.hasAudio) return [text]
   return splitTimeMarks(text).map((part) => (part.seconds === undefined ? part.text : timeMark(part.text, part.seconds)))
 }
@@ -87,12 +88,20 @@ export function renderTranscript(transcript: string | undefined) {
   markPlayingLine()
 }
 
-const copyLabel = () => t(tab === 'summary' ? 'copy.summary' : 'copy.transcript')
+// What the copy button takes from each tab. The questions have no formatted flavour: they are copied as plain text.
+const COPIED: Record<MeetingTab, { text: () => string | undefined; html?: (text: string) => string }> = {
+  summary: { text: () => shown.summaryText, html: (summary) => meetingHtml({ summary }) },
+  transcript: { text: () => shown.transcriptText, html: (transcript) => meetingHtml({ transcript, speakers: shown.speakers }) },
+  ask: { text: () => questionsText(shown.questions) },
+}
+
+const copyLabel = () => t(`copy.${tab}`)
 
 export function renderTab() {
   for (const [name, button, panel] of [
     ['summary', '#tab-summary', '#panel-summary'],
     ['transcript', '#tab-transcript', '#panel-transcript'],
+    ['ask', '#tab-ask', '#panel-ask'],
   ]) {
     $(button).classList.toggle('on', tab === name)
     $(button).setAttribute('aria-selected', String(tab === name))
@@ -100,7 +109,7 @@ export function renderTab() {
   }
   $('#copy').ariaLabel = copyLabel()
   $('#copy').title = copyLabel()
-  $<HTMLButtonElement>('#copy').disabled = !(tab === 'summary' ? shown.summaryText : shown.transcriptText)
+  $<HTMLButtonElement>('#copy').disabled = !COPIED[tab].text()
   $<HTMLButtonElement>('#export-pdf').disabled = !(shown.summaryText || shown.transcriptText)
 }
 
@@ -120,16 +129,18 @@ export function showMeetingSpot(spot: MeetingSpot) {
 
 // Rich editors (Teams, Outlook, Word) take the formatted flavour; plain ones still get the Markdown.
 async function copyShownTab() {
-  const markdown = (tab === 'summary' ? shown.summaryText : shown.transcriptText) ?? ''
-  const html = meetingHtml(tab === 'summary' ? { summary: markdown } : { transcript: markdown, speakers: shown.speakers })
-  const flavours = { 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([markdown], { type: 'text/plain' }) }
+  const { text, html } = COPIED[tab]
+  const copied = text() ?? ''
+  const flavours: Record<string, Blob> = { 'text/plain': new Blob([copied], { type: 'text/plain' }) }
+  if (html) flavours['text/html'] = new Blob([html(copied)], { type: 'text/html' })
   await navigator.clipboard.write([new ClipboardItem(flavours)])
-  flashMeetingStatus(t(tab === 'summary' ? 'copied.summary' : 'copied.transcript'))
+  flashMeetingStatus(t(`copied.${tab}`))
 }
 
 export function initMeetingContent() {
   $('#tab-summary').onclick = selectTab('summary')
   $('#tab-transcript').onclick = selectTab('transcript')
+  $('#tab-ask').onclick = selectTab('ask')
   $('#copy').onclick = copyShownTab
   initPlayback()
 }

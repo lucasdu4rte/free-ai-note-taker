@@ -138,6 +138,7 @@ async function transcribeWithApi(wav: Buffer, config: TranscriptionRequestConfig
   form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
   form.append('model', config.model!)
   if (isContentLanguage(config.language)) form.append('language', config.language)
+  if (config.expectedWords) form.append('prompt', config.expectedWords)
   const data = (await postJson(`${config.baseURL}/audio/transcriptions`, config.apiKey, form, config)) as { text: string }
   return data.text
 }
@@ -147,14 +148,17 @@ function transcribeWithChat(wav: Buffer, config: TranscriptionRequestConfig) {
     {
       role: 'user',
       content: [
-        { type: 'text', text: transcriptionPrompt(config.language) },
+        { type: 'text', text: transcriptionPrompt(config.language, config.expectedWords) },
         { type: 'input_audio', input_audio: { data: wav.toString('base64'), format: 'wav' } },
       ],
     },
   ])
 }
 
-export function transcriptionPrompt(language: string | undefined) {
+export function transcriptionPrompt(language: string | undefined, expectedWords = '') {
   const spoken = isContentLanguage(language) ? `O áudio está em ${languageName(language, 'pt-BR')}; transcreva nesse idioma.` : 'Transcreva no idioma falado.'
-  return `Transcreva este áudio literalmente. ${spoken} Responda apenas com a transcrição.`
+  const words = expectedWords
+    ? ` Entre <vocabulario> e </vocabulario> estão nomes e termos que podem aparecer no áudio, só como referência de grafia: <vocabulario>${expectedWords}</vocabulario>.`
+    : ''
+  return `Transcreva este áudio literalmente. ${spoken}${words} Responda apenas com a transcrição.`
 }

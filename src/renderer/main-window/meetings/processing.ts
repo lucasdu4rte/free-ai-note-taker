@@ -80,6 +80,8 @@ export function renderSteps() {
   $<HTMLButtonElement>('#delete').disabled = !idle || Boolean(selectedMeeting()?.locked)
   $<HTMLSelectElement>('#meeting-summary-language').disabled = !idle
   syncCombobox($<HTMLSelectElement>('#meeting-summary-language'))
+  $<HTMLSelectElement>('#meeting-summary-style').disabled = !idle
+  syncCombobox($<HTMLSelectElement>('#meeting-summary-style'))
   renderLock()
 }
 
