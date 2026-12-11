@@ -22,6 +22,10 @@ export function createMainWindow({ keepsRunningOnClose }: { keepsRunningOnClose:
   win = window
   window.removeMenu()
   window.loadFile(mainWindowPage)
+  // The window only ever shows its own page: a file dropped on it or a link must not take the app away.
+  window.webContents.on('will-navigate', (event, url) => {
+    if (url !== window.webContents.getURL()) event.preventDefault()
+  })
   // The window records the audio, so it is hidden instead of closed: a recording keeps going and the shortcut still works.
   window.on('close', (event) => {
     if (quitting || !keepsRunningOnClose()) return
