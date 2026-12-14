@@ -18,6 +18,8 @@ const MEETING_TITLE = 'Planejamento do trimestre'
 const SUMMARY = `# ${MEETING_TITLE}\n\n## Resumo\n\n- Orçamento aprovado para o trimestre.\n\n## Tarefas\n\n- [ ] Ana: enviar a proposta revisada\n`
 const TRANSCRIPT = '[00:00] Vamos começar pelo orçamento.\n[00:12] O orçamento foi aprovado.\n'
 const SETTINGS_PAGES = ['transcription', 'llm', 'recording', 'backup', 'appearance', 'agents', 'about']
+// A player in this state holds no file, so it cannot go back to read one that was deleted.
+const HAVE_NOTHING = 0
 const FAKE_API_KEY = 'sk-proj-e2eFakeKeyZx9mQ2vL7kT4bN8cR1wY6uE3aS5dF0gH2jK4lP7o'
 
 let home: string
@@ -102,6 +104,7 @@ test('plays the audio from a time mark, which is plain text while the meeting ha
   fs.rmSync(audio)
   await reopenMeeting()
   await page.locator('#player').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate("document.querySelector('#player').readyState"), HAVE_NOTHING)
 })
 
 test('searches what was said in every meeting, without needing the accents, and opens the line found', async () => {
