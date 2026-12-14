@@ -427,22 +427,30 @@ function homeWithParticipants() {
   return folder
 }
 
+/** The app's texts in the language the window is showing, which follows the system's. */
+async function textsShown(window: Page) {
+  const messages: Record<string, Record<string, string>> = MESSAGES
+  return messages[(await window.evaluate('document.documentElement.lang')) as string]
+}
+
+async function renameSpeaker(window: Page, text: Record<string, string>, current: string, name: string) {
+  const dialog = window.locator('#speaker-dialog')
+  const rename = window.locator('#panel-transcript .line .speaker').getByRole('button', { name: text['speaker.rename'].replace('{name}', current) })
+  await rename.first().click()
+  assert.equal(await dialog.locator('#speaker-title').textContent(), text['speaker.whoIs'].replace('{name}', current))
+  assert.equal(await dialog.locator('#speaker-name').inputValue(), current)
+  await dialog.locator('#speaker-name').fill(name)
+  await dialog.locator('#speaker-name').press('Enter')
+}
+
 test('names each participant told apart by voice, and gives one a name from the transcript', async () => {
   const home = homeWithParticipants()
   const saved = (file: string) => fs.readFileSync(path.join(meetingDirIn(home, VOICES_ID), file), 'utf8')
   await launchedIn(home, async (window, startupErrors) => {
     const names = window.locator('#panel-transcript .line .speaker')
     const dialog = window.locator('#speaker-dialog')
-    const messages: Record<string, Record<string, string>> = MESSAGES
-    const text = messages[(await window.evaluate('document.documentElement.lang')) as string]
-    const renameTo = async (current: string, name: string) => {
-      const rename = names.getByRole('button', { name: text['speaker.rename'].replace('{name}', current) })
-      await rename.first().click()
-      assert.equal(await dialog.locator('#speaker-title').textContent(), text['speaker.whoIs'].replace('{name}', current))
-      assert.equal(await dialog.locator('#speaker-name').inputValue(), current)
-      await dialog.locator('#speaker-name').fill(name)
-      await dialog.locator('#speaker-name').press('Enter')
-    }
+    const text = await textsShown(window)
+    const renameTo = (current: string, name: string) => renameSpeaker(window, text, current, name)
     await window.locator('#tab-transcript').click()
     await names.first().waitFor()
     assert.deepEqual(await names.allTextContents(), ['Lucas', 'Participante 1', 'Participante 2', 'Participante 1'])
@@ -471,6 +479,62 @@ test('names each participant told apart by voice, and gives one a name from the 
     await window.locator('#panel-transcript').getByText('Eu reviso na segunda.').waitFor()
     assert.deepEqual(await names.allTextContents(), ['Lucas', 'Ana Souza', 'Ana Souza', 'Ana Souza'])
     assert.deepEqual(JSON.parse(saved('falantes.json')), { me: 'Lucas', others: 'Participantes', p1: 'Ana Souza' })
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
+test('keeps the voice of a participant given a name only when asked to, shows whose voices are kept and forgets them', async () => {
+  const home = homeWithParticipants()
+  const voicesDir = path.join(home, 'userData', 'voices')
+  const knownFile = path.join(voicesDir, 'known.json')
+  fs.mkdirSync(path.join(voicesDir, 'meetings'), { recursive: true })
+  fs.writeFileSync(path.join(voicesDir, 'meetings', `${VOICES_ID}.json`), JSON.stringify({ p1: [1, 0], p2: [0, 1] }))
+  await launchedIn(home, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    const names = window.locator('#panel-transcript .line .speaker')
+    const keptRow = window.locator('#kept-voices-row')
+    const keptNames = window.locator('#kept-voices li span')
+    const openRecordingSettings = async () => {
+      await window.locator('button[data-view="settings"]').click()
+      await window.locator('button[data-page="recording"]').click()
+    }
+    const nameInTranscript = async (current: string, name: string) => {
+      await window.locator('button[data-view="meetings"]').click()
+      await window.locator('#tab-transcript').click()
+      await renameSpeaker(window, text, current, name)
+      await names.getByText(name).first().waitFor()
+    }
+    const recognizes = async () => ((await window.evaluate('window.api.getSettings()')) as Settings).recognizeVoices
+    window.on('dialog', (asked) => asked.accept())
+
+    await nameInTranscript('Participante 1', 'Ana Souza')
+    assert.equal(fs.existsSync(knownFile), false)
+
+    await openRecordingSettings()
+    await keptRow.waitFor()
+    assert.equal(await window.locator('#kept-voices-hint').textContent(), text['voices.keptHint'].replace('{count}', '1'))
+    assert.equal(await keptNames.count(), 0)
+    assert.equal(await window.locator('#recognize-voices').isChecked(), false)
+    await window.locator('#recognize-voices').check()
+    for (let waited = 0; waited < 5000 && !(await recognizes()); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(await recognizes(), true)
+
+    await nameInTranscript('Participante 2', 'Bruno Lima')
+    assert.deepEqual(JSON.parse(fs.readFileSync(knownFile, 'utf8')), [{ name: 'Bruno Lima', prints: [[0, 1]] }])
+
+    await openRecordingSettings()
+    await keptNames.getByText('Bruno Lima').waitFor()
+    assert.deepEqual(await keptNames.allTextContents(), ['Bruno Lima'])
+    await window.getByRole('button', { name: text['voices.forget'].replace('{name}', 'Bruno Lima') }).click()
+    await keptNames.first().waitFor({ state: 'detached' })
+    assert.deepEqual(JSON.parse(fs.readFileSync(knownFile, 'utf8')), [])
+
+    await window.locator('#tell-participants-apart').uncheck()
+    assert.equal(await window.locator('#recognize-voices').isDisabled(), true)
+
+    await window.locator('#forget-all-voices').click()
+    await keptRow.waitFor({ state: 'hidden' })
+    assert.equal(fs.existsSync(voicesDir), false)
     assert.deepEqual(startupErrors, [])
   })
 })

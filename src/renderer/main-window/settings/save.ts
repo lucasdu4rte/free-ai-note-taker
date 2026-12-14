@@ -28,6 +28,7 @@ export function readSettings(): Settings {
     summaryLanguage: $<HTMLSelectElement>('#summary-language').value,
     userName: $<HTMLInputElement>('#user-name').value,
     tellParticipantsApart: $<HTMLInputElement>('#tell-participants-apart').checked,
+    recognizeVoices: $<HTMLInputElement>('#recognize-voices').checked,
     ...readSummaryWriting(),
   }
 }

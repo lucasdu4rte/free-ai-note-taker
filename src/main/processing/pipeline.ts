@@ -9,14 +9,17 @@ import { speechSegments, transcribeCloud, transcribeLocal } from './transcribe.t
 import { labelSpeakers } from './speaker-labels.ts'
 import { ensureVoiceModels, voiceTurns } from './diarization.ts'
 import { splitAtVoiceChanges, tellParticipantsApart } from './participants.ts'
-import type { VoiceTurn } from './participants.ts'
+import { recognize } from './known-voices.ts'
+import { voiceprints } from './voiceprints.ts'
+import type { KnownVoice, MeetingVoiceprints } from './known-voices.ts'
+import type { ToldApart, VoiceTurn } from './participants.ts'
 import { cleanTranscript, completeWithFallback, speakersInstruction, summarize, withTestLimits } from './llm.ts'
 import { processingGuidance, withGuidance } from './summary-prompts.ts'
 import { encodeWav, repairWavHeader } from './wav.ts'
 import { STEPS } from '../../shared/notes.ts'
 import { getLocale, isContentLanguage, t } from '../../shared/i18n.ts'
 import { decodeActivityTrack } from '../../shared/activity-track.ts'
-import { isParticipant, parseSpeakerNames, participantName, speakerNames, withSpeaker } from '../../shared/speakers.ts'
+import { parseSpeakerNames, participantName, speakerNames, withSpeaker } from '../../shared/speakers.ts'
 import { FILES, readIfExists } from '../meetings/meeting-files.ts'
 import type { ActivityTrack } from '../../shared/activity-track.ts'
 import type { Speaker, SpeakerNames } from '../../shared/speakers.ts'
@@ -30,15 +33,25 @@ export type OnProgress = (step: Step, detail?: string) => void
 /**
  * A saved transcription config for one meeting. With `speakers`, the lines whose speaker can be told start with that
  * speaker's name. With `participantsLanguage` too, the people on the other side are told apart by voice and named in
- * that language ("Participante 1", "Participante 2").
+ * that language ("Participante 1", "Participante 2"). With `knownVoices` too, even when there are none yet, each
+ * participant's voice is measured, and the ones that sound like a known voice get its name.
  */
-export type MeetingTranscriptionConfig = TranscriptionRequestConfig & { speakers?: SpeakerNames; participantsLanguage?: string }
+export type MeetingTranscriptionConfig = TranscriptionRequestConfig & { speakers?: SpeakerNames; participantsLanguage?: string; knownVoices?: KnownVoice[] }
 
 export interface Transcription {
   /** Lines of `[mm:ss] text`; '' when nobody speaks. */
   text: string
   /** The names the lines start with, when at least one line says who spoke. */
   speakers?: SpeakerNames
+  /** The measure of each participant's voice, when the config asked for known voices. */
+  voiceprints?: MeetingVoiceprints
+}
+
+/** The voices the user named in other meetings, and where the measures of this meeting's participants are kept. */
+export interface MeetingVoices {
+  /** Undefined when the user did not ask for voices to be recognized. */
+  known: KnownVoice[] | undefined
+  keep: (voiceprints: MeetingVoiceprints | undefined) => void
 }
 
 /** Turns a recording into its transcript. main.ts passes one that runs in a worker. */
@@ -96,6 +109,7 @@ export async function processMeeting(
   from: Step = STEPS[0],
   transcribeAudio: TranscribeAudio = transcribe,
   signal: AbortSignal | undefined = undefined,
+  voices: MeetingVoices | undefined = undefined,
 ) {
   if (!STEPS.includes(from)) throw new Error(t('error.invalidStep', { step: from }))
   const file = (name: string) => path.join(dir, name)
@@ -111,7 +125,8 @@ export async function processMeeting(
   const run: Record<Step, (report: OnStatus) => Promise<string>> = {
     transcribe: async (report) => {
       const participantsLanguage = settings.tellParticipantsApart === false ? undefined : speakerLanguage()
-      const config = { ...settings.transcription, speakers: speakers(), participantsLanguage, expectedWords: guidance.expectedWords }
+      const knownVoices = participantsLanguage ? voices?.known : undefined
+      const config = { ...settings.transcription, speakers: speakers(), participantsLanguage, knownVoices, expectedWords: guidance.expectedWords }
       transcribed = await transcribeAudio(file(FILES.audio), config, modelsDir, report, signal)
       if (!transcribed.text) throw new Error(t('error.noSpeech'))
       return transcribed.text
@@ -129,6 +144,7 @@ export async function processMeeting(
     signal?.throwIfAborted()
     fs.writeFileSync(file(STEP_OUTPUTS[step]), output)
     if (step === 'transcribe') saveSpeakers(file(FILES.speakers), transcribed?.speakers)
+    if (step === 'transcribe') voices?.keep(transcribed?.voiceprints)
     if (step === 'clean') fs.rmSync(file(FILES.cleanProgress), { force: true })
   }
 }
@@ -177,36 +193,60 @@ export async function transcribe(audioPath: string, config: MeetingTranscription
   if (!speakers) return { text: writtenTranscript(lines, [], undefined) }
   const activity = readActivityTrack(path.join(path.dirname(audioPath), FILES.speakerActivity))
   // A line from the cloud is minutes of talk by several people, and no single voice said it.
-  const turns = local && participantsLanguage ? await voiceTurnsIn(samples, modelsDir, onStatus) : undefined
-  if (!turns) return namedTranscript(lines, labelSpeakers(lines.map(spansOfLine), activity), speakers)
-  const eachByOneVoice = splitAtVoiceChanges(lines, turns)
+  const found = local && participantsLanguage ? await voicesIn(samples, modelsDir, onStatus) : undefined
+  if (!found || !participantsLanguage) return namedTranscript(lines, labelSpeakers(lines.map(spansOfLine), activity), speakers)
+  const eachByOneVoice = splitAtVoiceChanges(lines, found.turns)
   const sides = labelSpeakers(eachByOneVoice.map(spansOfLine), activity)
-  return namedTranscript(eachByOneVoice, withParticipants(eachByOneVoice, sides, turns), speakers, participantsLanguage)
+  const { saidBy, voices } = withParticipants(eachByOneVoice, sides, found.turns)
+  const names = defaultNames(speakers, voices, participantsLanguage)
+  const voiceprints = config.knownVoices && measured(samples, found, voices, onStatus)
+  const recognized = recognize(voiceprints ?? {}, config.knownVoices ?? [], Object.values(names))
+  return { ...namedTranscript(eachByOneVoice, saidBy, { ...names, ...recognized }), ...(voiceprints && { voiceprints }) }
 }
 
 const spansOfLine = (line: TranscribedLine) => line.spans ?? []
 
+interface FoundVoices {
+  turns: VoiceTurn[]
+  voiceprintModel: string
+}
+
 // Telling the voices apart is an extra: without its models (no internet on the first use) or when it fails, the
 // transcript still says which lines are the user's and which are the others'.
-async function voiceTurnsIn(samples: Float32Array, modelsDir: string, onStatus: OnStatus) {
+async function voicesIn(samples: Float32Array, modelsDir: string, onStatus: OnStatus): Promise<FoundVoices | undefined> {
   try {
-    return await voiceTurns(samples, await ensureVoiceModels(modelsDir, onStatus), onStatus)
+    const models = await ensureVoiceModels(modelsDir, onStatus)
+    return { turns: await voiceTurns(samples, models, onStatus), voiceprintModel: models.voiceprint }
   } catch (error) {
-    onStatus(t('status.voicesNotToldApart', { error: error instanceof Error ? error.message : String(error) }))
+    onStatus(t('status.voicesNotToldApart', { error: errorMessage(error) }))
     return undefined
   }
 }
 
-function withParticipants(lines: TranscribedLine[], sides: (Speaker | undefined)[], turns: VoiceTurn[]) {
-  const { saidBy } = tellParticipantsApart(lines.map(spansOfLine), sides, turns)
-  const participants = new Set(saidBy.filter(isParticipant))
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+function withParticipants(lines: TranscribedLine[], sides: (Speaker | undefined)[], turns: VoiceTurn[]): ToldApart {
+  const told = tellParticipantsApart(lines.map(spansOfLine), sides, turns)
   // One voice in a file with nothing else to go by (a lecture, a voice memo) is not a meeting's participant.
-  return participants.size === 1 && !sides.some(Boolean) ? sides : saidBy
+  return told.voices.size === 1 && !sides.some(Boolean) ? { saidBy: sides, voices: new Map() } : told
 }
 
-function namedTranscript(lines: TranscribedLine[], saidBy: (Speaker | undefined)[], speakers: SpeakerNames, participantsLanguage = ''): Transcription {
-  const participants = [...new Set(saidBy.filter(isParticipant))]
-  const names: SpeakerNames = { ...speakers, ...Object.fromEntries(participants.map((key) => [key, participantName(participantsLanguage, Number(key.slice(1)))])) }
+function defaultNames(speakers: SpeakerNames, voices: ToldApart['voices'], language: string): SpeakerNames {
+  return { ...speakers, ...Object.fromEntries([...voices.keys()].map((key) => [key, participantName(language, Number(key.slice(1)))])) }
+}
+
+// Without the measures the participants keep their numbers, which is what they would have with the option off.
+function measured(samples: Float32Array, found: FoundVoices, voices: ToldApart['voices'], onStatus: OnStatus): MeetingVoiceprints {
+  try {
+    const prints = voiceprints(samples, found.turns, [...voices.values()], found.voiceprintModel)
+    return Object.fromEntries([...voices].filter(([, voice]) => prints.has(voice)).map(([participant, voice]) => [participant, prints.get(voice)]))
+  } catch (error) {
+    onStatus(t('status.voicesNotRecognized', { error: errorMessage(error) }))
+    return {}
+  }
+}
+
+function namedTranscript(lines: TranscribedLine[], saidBy: (Speaker | undefined)[], names: SpeakerNames): Transcription {
   const text = writtenTranscript(lines, saidBy, names)
   return saidBy.some(Boolean) ? { text, speakers: names } : { text }
 }

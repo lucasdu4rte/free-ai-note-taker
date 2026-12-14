@@ -71,6 +71,15 @@ test('the participants are told apart by voice unless the user turned that off',
   assert.equal(choiceFrom('no'), true)
 })
 
+test('voices are kept to be recognized only when the user asked for it', () => {
+  const choiceFrom = (recognizeVoices: unknown) => settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, recognizeVoices }).recognizeVoices
+
+  assert.equal(settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' } }).recognizeVoices, false)
+  assert.equal(choiceFrom(true), true)
+  assert.equal(choiceFrom(false), false)
+  assert.equal(choiceFrom('yes'), false)
+})
+
 test('the name of the user is kept trimmed and without what could break a transcript line or a prompt', () => {
   const nameFrom = (userName: unknown) => settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, userName }).userName
 

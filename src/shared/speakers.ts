@@ -63,6 +63,11 @@ const languageNames = (language: string) => NAMES_BY_LANGUAGE[language] ?? NAMES
 /** What a participant nobody named yet is called in a transcript in `language`, as in "Participante 2". */
 export const participantName = (language: string, number: number) => `${languageNames(language).participant} ${number}`
 
+const UNNAMED_PARTICIPANT = new RegExp(`^(?:${[...new Set(Object.values(NAMES_BY_LANGUAGE).map((names) => names.participant))].join('|')}) [1-9]\\d*$`, 'iu')
+
+/** Whether `name` is what a participant nobody named is called, in any of the languages. */
+export const isUnnamedParticipant = (name: string) => UNNAMED_PARTICIPANT.test(name.trim())
+
 // A name goes into the transcript file, between the time mark and the colon, and into the prompts sent to the AI:
 // nothing that could end the label early, start a new line or read as an instruction's punctuation is kept.
 const NOT_PART_OF_A_NAME = /[^\p{L}\p{M}\p{N} .'’-]/gu

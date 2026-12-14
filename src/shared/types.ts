@@ -24,6 +24,12 @@ export interface LlmConfig {
   timeoutSeconds: string
 }
 
+/** What the app keeps to recognize voices: the people the user named, and how many meetings have their participants' voices measured. */
+export interface KeptVoices {
+  names: string[]
+  meetings: number
+}
+
 export interface Settings {
   transcription: TranscriptionConfig
   transcriptionProfiles: Record<string, TranscriptionConfig>
@@ -35,6 +41,8 @@ export interface Settings {
   userName?: string
   /** False keeps everyone heard through the computer as one group; anything else tells them apart by voice. */
   tellParticipantsApart?: boolean
+  /** Keeps a measure of the voice of each participant the user names, to name them in the next meetings. */
+  recognizeVoices?: boolean
   /** One of SUMMARY_STYLES: the kind of meeting the summaries are organized for. */
   summaryStyle: string
   /** What the user asks of every summary, as typed. */

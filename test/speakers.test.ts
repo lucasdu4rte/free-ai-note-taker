@@ -7,6 +7,7 @@ import {
   cleanSpeakerName,
   hasOwnName,
   isParticipant,
+  isUnnamedParticipant,
   parseSpeakerNames,
   participantName,
   renameInText,
@@ -205,4 +206,12 @@ test('a summary gets the new name only where the old one stands as a whole name'
   assert.equal(renameInText('Ana e Ana Paula; Mariana; ANA; Ana.', 'Ana', 'Ana Paula'), 'Ana Paula e Ana Paula; Mariana; ANA; Ana Paula.')
   assert.equal(renameInText('Custo de R$ 5 (C++).', 'C++', 'Rui'), 'Custo de R$ 5 (Rui).')
   assert.equal(renameInText('Nada aqui.', 'Participante 1', 'Rui'), 'Nada aqui.')
+})
+
+test('a participant nobody named is told by the number after the word, in any of the languages', () => {
+  for (const language of CONTENT_LANGUAGES) assert.equal(isUnnamedParticipant(participantName(language, 3)), true, language)
+  assert.equal(isUnnamedParticipant(' participante 12 '), true)
+  assert.equal(isUnnamedParticipant('Participante'), false)
+  assert.equal(isUnnamedParticipant('Ana 2'), false)
+  assert.equal(isUnnamedParticipant('Participante 2 Silva'), false)
 })

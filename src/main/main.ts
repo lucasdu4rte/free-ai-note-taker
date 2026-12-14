@@ -3,6 +3,7 @@ import { registerAudioImportIpc } from './app/audio-import.ts'
 import { registerBackupIpc, rememberDeletedMeeting, requestBackup, saveBackupManifest, startBackup } from './app/backup-ipc.ts'
 import { registerAskIpc } from './app/ask-ipc.ts'
 import { refreshCliFiles, registerCliIpc } from './app/cli-ipc.ts'
+import { registerVoicesIpc } from './app/voices.ts'
 import { registerDiagnosticsIpc } from './app/diagnostics-ipc.ts'
 import { logAppStart, startLogging } from './app/log.ts'
 import { meetingsInUse, registerMeetingIpc } from './app/meetings.ts'
@@ -36,6 +37,7 @@ registerUpdateIpc()
 registerDiagnosticsIpc({ loadSettings: settings.loadSettings })
 registerPreferencesIpc()
 registerCliIpc()
+registerVoicesIpc()
 
 // A second copy would fight the first over the global shortcut and the meeting being recorded.
 if (!app.requestSingleInstanceLock()) app.quit()

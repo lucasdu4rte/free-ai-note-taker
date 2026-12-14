@@ -10,6 +10,7 @@ import type {
   BackupStatus,
   CliPart,
   CliStatus,
+  KeptVoices,
   DownloadProgress,
   DragResult,
   ImportResult,
@@ -121,6 +122,10 @@ export interface Api {
   renameMeeting: (id: string, title: string) => Promise<void>
   /** Calls one speaker of the meeting's transcript by another name. */
   renameSpeaker: (id: string, speaker: Speaker, name: string) => Promise<void>
+  keptVoices: () => Promise<KeptVoices>
+  forgetVoice: (name: string) => Promise<void>
+  /** Forgets every known voice, and the voices of the participants nobody named yet. */
+  forgetAllVoices: () => Promise<void>
   meetingMenu: (id: string, canDelete: boolean, locked: boolean) => void
   lockMeeting: (id: string, locked: boolean) => Promise<void>
   setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>

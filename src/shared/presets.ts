@@ -63,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   summaryLanguage: '',
   userName: '',
   tellParticipantsApart: true,
+  recognizeVoices: false,
   summaryStyle: DEFAULT_SUMMARY_STYLE,
   summaryInstructions: '',
   vocabulary: '',
@@ -90,5 +91,6 @@ export function withSettingsDefaults(saved: SavedSettings): Settings {
   const vocabulary = savedText(saved.vocabulary, MAX_VOCABULARY_TEXT_CHARS)
   // Settings from before the choice existed have it on, as a new install does.
   const tellParticipantsApart = saved.tellParticipantsApart !== false
-  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName, tellParticipantsApart, summaryStyle, summaryInstructions, vocabulary }
+  const recognizeVoices = saved.recognizeVoices === true
+  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName, tellParticipantsApart, recognizeVoices, summaryStyle, summaryInstructions, vocabulary }
 }

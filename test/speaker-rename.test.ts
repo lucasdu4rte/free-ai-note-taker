@@ -87,3 +87,22 @@ test('a meeting without speakers, or still without a reviewed transcript or a su
   assert.equal(read(onlyTranscribed, 'rawTranscript'), RAW.replace('Participante 1:', 'Ana:'))
   assert.deepEqual(fs.readdirSync(onlyTranscribed).sort(), [FILES.speakers, FILES.rawTranscript].sort())
 })
+
+test('renaming says who a participant turned out to be, and nothing when the name is nobody in particular', () => {
+  const named = (speaker: Parameters<typeof renameMeetingSpeaker>[1], name: string, dir = meeting()) => renameMeetingSpeaker(dir, speaker, name).personNamed
+
+  assert.equal(named('p1', ' Ana  Souza '), 'Ana Souza')
+  assert.equal(named('p1', 'participante 7'), undefined)
+  assert.equal(named('p1', 'Speaker 2'), undefined)
+  assert.equal(named('p1', 'lucas'), undefined)
+  assert.equal(named('p1', 'Participantes'), undefined)
+  assert.equal(named('me', 'Lucas Duarte'), undefined)
+  assert.equal(named('others', 'Equipe'), undefined)
+})
+
+test('a participant who joins one already named is that same person', () => {
+  const dir = meeting()
+  renameMeetingSpeaker(dir, 'p1', 'Ana')
+
+  assert.equal(renameMeetingSpeaker(dir, 'p2', 'ANA').personNamed, 'Ana')
+})
