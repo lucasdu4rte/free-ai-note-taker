@@ -23,6 +23,8 @@ function renderCli(status: CliStatus) {
   $<HTMLInputElement>('#cli-skill').checked = status.skill.installed
   $('#cli-wsl-command').textContent = status.wslCommand ?? ''
   $('#cli-wsl-row').hidden = !status.wslCommand
+  $('#mcp-config').textContent = status.mcpConfig ?? ''
+  $('#mcp-group').hidden = !status.mcpConfig
   document.querySelectorAll<HTMLElement>('.cli-option').forEach((option) => (option.hidden = !status.command.installed))
   renderCliResult('#cli-command-result', status.supported ? cliPartLine(status.command, 'cli.commandHint') : [t('cli.unsupported'), ''])
   renderCliResult('#cli-skill-result', cliPartLine(status.skill, 'cli.skillHint'))

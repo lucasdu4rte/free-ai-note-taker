@@ -35,6 +35,8 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 
 **Agentes de IA no terminal:** em Configurações > Conectar agentes de IA, ligue **Comando free-ai-notes** e o app cria o comando em `~/.local/bin` (no Windows, em `%LOCALAPPDATA%\Microsoft\WindowsApps`, que já está no PATH). Ele usa o próprio executável do app para ler as reuniões, então funciona com o app fechado e não abre nenhuma porta. **Skill do Claude Code** instala `~/.claude/skills/free-ai-notes/SKILL.md`, que ensina o Claude Code a usar o comando sozinho; outros agentes (Codex, OpenCode...) usam o mesmo comando pelo terminal. No Windows, a linha **Comando no WSL** instala o comando e a skill dentro do WSL.
 
+**Apps de IA sem terminal (MCP):** na mesma página, **Servidor MCP** mostra a configuração para colar nas configurações de servidores MCP de apps como o Claude Desktop e o Cursor. O app de IA passa a listar, buscar e ler as reuniões e a ver as tarefas pendentes, só para leitura. O servidor é o próprio executável do app falando pela entrada e saída padrão: não abre porta, não manda nada para fora e funciona com o app fechado. Não aparece na versão portátil, cujo executável muda de lugar a cada abertura.
+
 ```sh
 free-ai-notes list --json
 free-ai-notes search "contrato"

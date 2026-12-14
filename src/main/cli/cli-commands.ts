@@ -35,7 +35,7 @@ function searchText(results: MeetingSearchResult[]) {
 
 type OpenTasks = Pick<MeetingTasks, 'id' | 'title' | 'tasks'>
 
-function openTasks(library: MeetingLibrary): OpenTasks[] {
+export function openTasks(library: MeetingLibrary): OpenTasks[] {
   return library.tasks().flatMap(({ id, title, tasks }) => {
     const open = tasks.filter((task) => !task.done)
     return open.length ? [{ id, title, tasks: open }] : []
@@ -47,7 +47,7 @@ function tasksText(meetings: OpenTasks[]) {
   return `${meetings.map(({ id, title, tasks }) => [`${id} · ${title || t('cli.untitled')}`, ...tasks.map(({ text }) => `  - [ ] ${text}`)].join('\n')).join('\n\n')}\n`
 }
 
-function meetingText({ summary, transcript }: MeetingContent) {
+export function meetingText({ summary, transcript }: MeetingContent) {
   return `# ${t('cli.summary')}\n\n${summary ?? t('cli.noSummary')}\n\n# ${t('cli.transcript')}\n\n${transcript ?? t('cli.noTranscript')}\n`
 }
 

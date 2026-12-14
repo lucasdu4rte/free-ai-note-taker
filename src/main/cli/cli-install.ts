@@ -100,6 +100,15 @@ export function wslSetupCommand({ exePath, cliPath, notesDir }: CliLaunch) {
   return `${env} ${shellQuote(wslPath(exePath))} ${shellQuote(cliPath)} wsl-setup | sh`
 }
 
+/**
+ * What an AI app that speaks the Model Context Protocol needs in its settings to read the meetings. It runs the app's
+ * executable directly, not the launcher: a client cannot start a Windows .cmd without a shell.
+ */
+export function mcpConfig({ exePath, cliPath, notesDir }: CliLaunch) {
+  const server = { command: exePath, args: [cliPath, 'mcp'], env: { ELECTRON_RUN_AS_NODE: '1', FREE_AI_NOTES_DIR: notesDir } }
+  return JSON.stringify({ mcpServers: { [COMMAND_NAME]: server } }, null, 2)
+}
+
 export function cliTargets({ platform, homeDir, localAppData, claudeConfigDir }: CliHost): CliFiles {
   const paths = platform === 'win32' ? path.win32 : path.posix
   // WindowsApps is on every user's PATH by default, so the command works in any new terminal.

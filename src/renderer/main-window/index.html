@@ -355,6 +355,7 @@
       input.switch:disabled { opacity: 0.45; cursor: default; }
       .setting input.port { width: 100px; }
       .command-row { flex-wrap: wrap; padding-bottom: 12px; }
+      .command-row code.config { white-space: pre-wrap; }
       .command-row code { flex-basis: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 
       /* The recording dot keeps a slow blink even with reduced motion: it is the only cue that audio is being captured. */
@@ -541,6 +542,9 @@
               <label class="setting"><span data-i18n="cli.command">Comando free-ai-notes<small id="cli-command-result" role="status"></small></span><input type="checkbox" id="cli-command" class="switch" role="switch" /></label>
               <label class="setting cli-option"><span data-i18n="cli.skill">Skill do Claude Code<small id="cli-skill-result" role="status"></small></span><input type="checkbox" id="cli-skill" class="switch" role="switch" /></label>
               <div id="cli-wsl-row" class="setting command-row"><span data-i18n="cli.wsl">Comando no WSL<small data-i18n="cli.wslHint">Cole uma vez no terminal do WSL. Instala o comando e a skill lá</small></span><button type="button" class="test-btn" data-copy="cli-wsl-command" data-i18n="action.copy">Copiar</button><code id="cli-wsl-command"></code></div>
+            </div>
+            <div id="mcp-group" class="group" hidden>
+              <div class="setting command-row"><span data-i18n="mcp.label">Servidor MCP<small data-i18n="mcp.hint">Para apps de IA sem terminal, como o Claude Desktop e o Cursor, lerem as reuniões. Cole nas configurações de servidores MCP do app. Só leitura, e funciona com este app fechado</small></span><button type="button" class="test-btn" data-copy="mcp-config" data-i18n="action.copy">Copiar</button><code id="mcp-config" class="config"></code></div>
             </div>
           </section>
           <section data-page="about" hidden>

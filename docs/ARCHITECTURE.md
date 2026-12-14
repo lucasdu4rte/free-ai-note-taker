@@ -40,7 +40,7 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
 - `import/` transforma um arquivo de áudio ou vídeo em reunião: corta o arquivo em pedaços que a janela decodifica (`pieces.ts` e um `*-pieces.ts` por formato) e grava o resultado (`import-session.ts`, `import-naming.ts`).
 - `diagnostics/` é o log sem o Electron: `logger.ts` (arquivo com rodízio), `sanitize.ts` (tira chaves e caminhos pessoais), `processing-log.ts`, `window-errors.ts`, `report.ts`.
 - `backup/` faz o backup no Google Drive: `backup.ts` (o que enviar e restaurar), `backup-service.ts` (quando), `drive.ts` e `google-auth.ts` (a API do Google).
-- `cli/` é o comando de terminal que os agentes de IA usam para ler as reuniões.
+- `cli/` é o comando de terminal que os agentes de IA usam para ler as reuniões. `mcp-server.ts` atende as mesmas leituras pelo Model Context Protocol (`free-ai-notes mcp`), em JSON-RPC pela entrada e saída padrão, escrito à mão para não trazer o SDK e as dependências de servidor web dele.
 
 `processing/`, `meetings/`, `import/`, `diagnostics/`, `backup/` e `cli/` não importam `electron`, e por isso têm testes de unidade em `test/`. Lógica nova que dá para testar sem abrir o app mora nessas pastas, e o arquivo em `app/` só faz a ligação com o Electron.
 

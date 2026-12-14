@@ -1,7 +1,7 @@
 import { app, ipcMain } from 'electron'
 import fs from 'node:fs'
 import { t } from '../../shared/i18n.ts'
-import { CLI_PARTS, cliTargets, installCommand, installSkill, removeCommand, removeSkill, wslSetupCommand } from '../cli/cli-install.ts'
+import { CLI_PARTS, cliTargets, installCommand, installSkill, mcpConfig, removeCommand, removeSkill, wslSetupCommand } from '../cli/cli-install.ts'
 import { cliHost, cliScript, notesDir } from './paths.ts'
 import type { CliPart } from '../../shared/types.ts'
 import type { CliFiles } from '../cli/cli-install.ts'
@@ -31,6 +31,7 @@ function cliStatus() {
     command: { installed: fs.existsSync(files.command), path: files.command },
     skill: { installed: fs.existsSync(files.skill), path: files.skill },
     wslCommand: canSetUpWsl() ? wslSetupCommand(cliLaunch()) : null,
+    mcpConfig: cliSupported() ? mcpConfig(cliLaunch()) : null,
   }
 }
 
