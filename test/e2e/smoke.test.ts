@@ -1023,7 +1023,7 @@ const ANSWER = '- Sim, o orçamento foi aprovado [00:12].'
 // meeting and a fixed summary for everything else. While `silent`, it takes the requests and never answers, like a service
 // that is slow when the app gets closed.
 async function fakeAiService() {
-  const service = { silent: false, requests: [] as string[], instructions: [] as string[], questions: [] as string[], url: '', close }
+  const service = { silent: false, answer: (() => ANSWER) as (request: string) => string, requests: [] as string[], instructions: [] as string[], questions: [] as string[], url: '', close }
   const unanswered: http.ServerResponse[] = []
   const server = http.createServer((request, response) => {
     // The settings page asks the service which models it has.
@@ -1039,7 +1039,7 @@ async function fakeAiService() {
       else service.requests.push(isReview ? 'review' : 'summary')
       if (service.silent) return unanswered.push(response)
       const written = isReview ? messages[1].content : `# ${RESUMED_TITLE}\n\n## Resumo\n\n- Retomada.\n`
-      response.end(JSON.stringify({ choices: [{ message: { content: isQuestion ? ANSWER : written } }] }))
+      response.end(JSON.stringify({ choices: [{ message: { content: isQuestion ? service.answer(messages[1].content) : written } }] }))
     })
   })
   function close() {
@@ -1193,6 +1193,107 @@ test('answers a question about the meeting with a time mark that plays, keeps it
       assert.equal(await window.locator('#ask-log h2').count(), 0)
       assert.equal(await window.locator('#ask-clear').isHidden(), true)
       assert.equal(fs.existsSync(questionsFile), false)
+    } finally {
+      await nextStart.close()
+    }
+  } finally {
+    ai.close()
+    fs.rmSync(askHome, { recursive: true, force: true })
+  }
+})
+
+const SECOND_MEETING_ID = '2026-01-18 14-00-00'
+const SECOND_MEETING_TITLE = 'Revisão do contrato'
+const SECOND_MEETING_SUMMARY = `# ${SECOND_MEETING_TITLE}\n\n## Decisões\n\n- Contrato segue para assinatura do orçamento.\n`
+const SECOND_MEETING_TRANSCRIPT = '[00:00] Bruno: O contrato do orçamento está pronto para assinatura.\n'
+
+test('answers a question across meetings, opens cited meetings and moments, marks deleted ones and clears them', async () => {
+  const ai = await fakeAiService()
+  const askHome = homeWithOneMeeting()
+  const secondDir = meetingDirIn(askHome, SECOND_MEETING_ID)
+  const questionsFile = path.join(askHome, 'userData', 'questions.json')
+  fs.writeFileSync(path.join(meetingDirIn(askHome, MEETING_ID), 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 30)))
+  fs.mkdirSync(secondDir, { recursive: true })
+  fs.writeFileSync(path.join(secondDir, 'resumo.md'), SECOND_MEETING_SUMMARY)
+  fs.writeFileSync(path.join(secondDir, 'transcricao.md'), SECOND_MEETING_TRANSCRIPT)
+  useFakeAiService(askHome, ai.url)
+  const libraryQuestion = 'O que ficou decidido sobre o orçamento e o contrato?'
+  ai.answer = (request) => {
+    const budgetRef = request.match(/<reuniao ref="(R\d+)" data="2026-01-15/)?.[1] ?? 'R1'
+    const contractRef = request.match(/<reuniao ref="(R\d+)" data="2026-01-18/)?.[1] ?? 'R2'
+    return `- O orçamento foi aprovado [${budgetRef} 00:12] e o contrato segue para assinatura [${contractRef}].`
+  }
+  try {
+    const asking = await launch(askHome)
+    try {
+      const window = await mainWindow(asking)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-log .ask-suggestions button').count(), 3)
+      assert.equal(await window.locator('#ask-all-clear').isHidden(), true)
+
+      ai.silent = true
+      await window.locator('#ask-all-input').fill(libraryQuestion)
+      await window.locator('#ask-all-input').press('Enter')
+      await window.locator('#ask-all-log .ask-waiting').waitFor()
+      assert.equal(await window.locator('#ask-all-input').isDisabled(), true)
+      await waitUntil(() => ai.questions.length > 0, 'the library question to reach the service')
+      await window.locator('#ask-all-cancel').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-input').inputValue(), libraryQuestion)
+      assert.equal(fs.existsSync(questionsFile), false)
+
+      ai.silent = false
+      await window.locator('#ask-all-send').click()
+      await window.locator('#ask-all-log h2').getByText(libraryQuestion).waitFor()
+      await window.locator('#ask-all-log li').getByText('O orçamento foi aprovado').waitFor()
+      assert.match(ai.questions[1], /<lista>/)
+      assert.match(ai.questions[1], /<reuniao ref="R1"/)
+      assert.match(ai.questions[1], /<reuniao ref="R2"/)
+      assert.equal(await window.locator('#ask-all-log .ask-sources .source-mark').count(), 2)
+
+      await window.locator('#ask-all-log li button.source-mark').first().click()
+      await window.locator('#view-meetings').waitFor({ state: 'visible' })
+      await window.locator('#panel-transcript .line.found').getByText('O orçamento foi aprovado.').waitFor()
+      assert.deepEqual(await window.evaluate("[document.querySelector('#player').currentTime >= 12, document.querySelector('#player').paused]"), [true, false])
+      await window.evaluate("document.querySelector('#player').pause()")
+
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log li button.source-mark').nth(1).click()
+      await window.locator('#view-meetings').waitFor({ state: 'visible' })
+      await window.locator('#title').getByText(SECOND_MEETING_TITLE).waitFor()
+      await window.locator('#panel-summary').waitFor({ state: 'visible' })
+
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-input').fill('E quem assina?')
+      await window.locator('#ask-all-input').press('Enter')
+      await window.locator('#ask-all-log .card').nth(1).waitFor()
+      assert.match(ai.questions[2], /<conversa>/)
+      assert.ok(ai.questions[2].includes(`(${MEETING_TITLE}, 00:12)`), ai.questions[2])
+      assert.deepEqual(errors, [])
+    } finally {
+      await asking.close()
+    }
+
+    fs.rmSync(secondDir, { recursive: true, force: true })
+    const nextStart = await launch(askHome)
+    try {
+      const window = await mainWindow(nextStart)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log .card').nth(1).waitFor()
+      await window.locator('#ask-all-log .source-mark.gone').getByText(SECOND_MEETING_TITLE).first().waitFor()
+
+      window.once('dialog', (dialog) => dialog.accept())
+      await window.locator('#ask-all-clear').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-log h2').count(), 0)
+      assert.equal(await window.locator('#ask-all-clear').isHidden(), true)
+      assert.equal(fs.existsSync(questionsFile), false)
+      assert.deepEqual(errors, [])
     } finally {
       await nextStart.close()
     }

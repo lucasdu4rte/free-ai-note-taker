@@ -1,5 +1,6 @@
 import { setLocale, t } from '../../shared/i18n.ts'
 import { translateStatic } from '../i18n-dom.ts'
+import { renderLibraryAsk } from './ask/ask-library.ts'
 import { redrawBackup } from './backup/backup.ts'
 import { redrawCli } from './cli.ts'
 import { syncCombobox } from './combobox.ts'
@@ -72,6 +73,7 @@ function applyUiLanguage(locale: string) {
   renderRecordState()
   renderList()
   redrawTasks()
+  renderLibraryAsk()
   if (state.selectedId) showMeeting(state.selectedId)
   refreshAudioDevices()
 }

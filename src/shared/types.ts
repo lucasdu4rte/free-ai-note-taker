@@ -87,8 +87,20 @@ export interface MeetingQuestion {
   askedAt: string
 }
 
+/** A meeting the AI was given to answer a question asked across the meetings. The answer calls it R1, R2… by `ref`. */
+export interface QuestionSource {
+  ref: number
+  id: string
+  title: string
+}
+
+/** A question asked about every meeting at once. `sources` are the meetings the answer was written from. */
+export interface LibraryQuestion extends MeetingQuestion {
+  sources: QuestionSource[]
+}
+
 /** How asking ended. A failure of the AI services is not one of these: it rejects with the error. */
-export type AskResult = { status: 'answered'; exchange: MeetingQuestion } | { status: 'cancelled' } | { status: 'no-service' }
+export type AskResult<Exchange = MeetingQuestion> = { status: 'answered'; exchange: Exchange } | { status: 'cancelled' } | { status: 'no-service' }
 
 export interface MeetingDetails extends MeetingContent {
   audioUrl?: string
