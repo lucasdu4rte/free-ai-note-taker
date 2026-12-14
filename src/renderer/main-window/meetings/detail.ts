@@ -43,9 +43,16 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
 function renderPlayer(audioUrl: string | undefined) {
   const player = $<HTMLAudioElement>('#player')
   player.hidden = !audioUrl
-  if (!audioUrl) return player.removeAttribute('src')
+  if (!audioUrl) return forgetAudio(player)
   // Reassigning the same URL would restart the audio when the meeting view refreshes after processing.
   if (player.getAttribute('src') !== audioUrl) player.src = audioUrl
+}
+
+// Without the load(), the player keeps reading the file it had, and fails over and over once that file is deleted.
+function forgetAudio(player: HTMLAudioElement) {
+  if (!player.hasAttribute('src')) return
+  player.removeAttribute('src')
+  player.load()
 }
 
 export async function toggleLock(id: string) {
