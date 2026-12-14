@@ -41,6 +41,7 @@ const api: Api = {
   readMeeting: (id) => ipcRenderer.invoke('meeting:read', id),
   toggleTask: (id, index, done) => ipcRenderer.invoke('meeting:toggle-task', id, index, done),
   renameMeeting: (id, title) => ipcRenderer.invoke('meeting:rename', id, title),
+  renameSpeaker: (id, speaker, name) => ipcRenderer.invoke('meeting:rename-speaker', id, speaker, name),
   meetingMenu: (id, canDelete, locked) => ipcRenderer.send('meeting:menu', id, canDelete, locked),
   lockMeeting: (id, locked) => ipcRenderer.invoke('meeting:lock', id, locked),
   setMeetingSummaryLanguage: (id, choice) => ipcRenderer.invoke('meeting:summary-language', id, choice),

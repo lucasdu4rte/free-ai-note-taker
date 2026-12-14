@@ -62,6 +62,15 @@ test('the summary language is kept only when it is one the app offers', () => {
   assert.equal(settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, summaryLanguage: 'xx' }).summaryLanguage, '')
 })
 
+test('the participants are told apart by voice unless the user turned that off', () => {
+  const choiceFrom = (tellParticipantsApart: unknown) => settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, tellParticipantsApart }).tellParticipantsApart
+
+  assert.equal(settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' } }).tellParticipantsApart, true)
+  assert.equal(choiceFrom(true), true)
+  assert.equal(choiceFrom(false), false)
+  assert.equal(choiceFrom('no'), true)
+})
+
 test('the name of the user is kept trimmed and without what could break a transcript line or a prompt', () => {
   const nameFrom = (userName: unknown) => settingsFromDisk({ transcription: {}, llm: { provider: 'gemini' }, userName }).userName
 

@@ -109,10 +109,48 @@ declare module 'sherpa-onnx-node' {
     getResult(stream: OfflineStream): OfflineRecognizerResult
   }
 
+  interface OfflineSpeakerDiarizationConfig {
+    segmentation?: { pyannote?: { model?: string }; numThreads?: number; provider?: string; debug?: boolean | number }
+    embedding?: SpeakerEmbeddingExtractorConfig
+    clustering?: { numClusters?: number; threshold?: number }
+    minDurationOn?: number
+    minDurationOff?: number
+  }
+  /** `start` and `end` are in seconds. */
+  interface SpeakerDiarizationSegment {
+    start: number
+    end: number
+    speaker: number
+  }
+  class OfflineSpeakerDiarization {
+    constructor(config: OfflineSpeakerDiarizationConfig)
+    handle: unknown
+    sampleRate: number
+    process(samples: Float32Array): SpeakerDiarizationSegment[]
+  }
+  interface SpeakerEmbeddingExtractorConfig {
+    model?: string
+    numThreads?: number
+    provider?: string
+    debug?: boolean | number
+  }
+  class OnlineStream {
+    acceptWaveform(waveform: Waveform): void
+    inputFinished(): void
+  }
+  class SpeakerEmbeddingExtractor {
+    constructor(config: SpeakerEmbeddingExtractorConfig)
+    dim: number
+    createStream(): OnlineStream
+    isReady(stream: OnlineStream): boolean
+    compute(stream: OnlineStream, enableExternalBuffer?: boolean): Float32Array
+  }
   const sherpa: {
     readWave(filename: string, enableExternalBuffer?: boolean): WaveObject
     Vad: typeof Vad
     OfflineRecognizer: typeof OfflineRecognizer
+    OfflineSpeakerDiarization: typeof OfflineSpeakerDiarization
+    SpeakerEmbeddingExtractor: typeof SpeakerEmbeddingExtractor
   }
 
   export default sherpa
@@ -122,14 +160,28 @@ declare module 'sherpa-onnx-node' {
     OfflineRecognizer,
     OfflineRecognizerConfig,
     OfflineRecognizerResult,
+    OfflineSpeakerDiarization,
+    OfflineSpeakerDiarizationConfig,
     OfflineStream,
     OfflineTransducerModelConfig,
     OfflineWhisperModelConfig,
     SileroVadModelConfig,
+    SpeakerDiarizationSegment,
+    SpeakerEmbeddingExtractor,
     SpeechSegment,
     Vad,
     VadConfig,
     WaveObject,
     Waveform,
   }
+}
+
+// The package's own wrapper only offers the blocking process(); the native function below reports how far it is.
+declare module 'sherpa-onnx-node/addon.js' {
+  import type { SpeakerDiarizationSegment } from 'sherpa-onnx-node'
+
+  const addon: {
+    offlineSpeakerDiarizationProcessAsync?: (handle: unknown, samples: Float32Array, onProgress: (processed: number, total: number) => void) => Promise<SpeakerDiarizationSegment[]>
+  }
+  export default addon
 }

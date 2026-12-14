@@ -7,6 +7,7 @@ import { toggleTask } from '../../shared/notes.ts'
 import { isMeetingSummaryStyle } from '../../shared/summary-writing.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { readQuestions } from '../meetings/meeting-questions.ts'
+import { renameMeetingSpeaker } from '../meetings/meeting-speakers.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
 import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
@@ -15,6 +16,7 @@ import { interruptedMeetings, notifyProcessingEnded, whileProcessing } from './p
 import { recordingId } from './recording.ts'
 import { transcribeInWorker } from './transcribe-in-worker.ts'
 import type { IpcMainInvokeEvent } from 'electron'
+import type { Speaker } from '../../shared/speakers.ts'
 import type { MeetingMenuAction, Settings, Step } from '../../shared/types.ts'
 
 const MAX_TITLE_LENGTH = 120
@@ -140,6 +142,15 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       const name = String(title).replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LENGTH)
       if (!name) return fs.rmSync(file, { force: true })
       fs.writeFileSync(file, name)
+    }),
+  )
+
+  ipcMain.handle(
+    'meeting:rename-speaker',
+    thenBackUp((_event: IpcMainInvokeEvent, id: string, speaker: Speaker, name: string) => {
+      // A run in progress reads and rewrites the same files.
+      if (processing.has(id)) throw new Error(t('error.renameWhileProcessing'))
+      renameMeetingSpeaker(meetingDir(id), speaker, name)
     }),
   )
 

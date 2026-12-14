@@ -159,8 +159,19 @@
       .line time { flex-shrink: 0; width: 52px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: var(--accent); }
       .line span { max-width: 72ch; }
       .line .speaker { flex: 0 0 104px; min-width: 0; margin-right: -6px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-      .line .speaker b { padding: 1px 7px; border-radius: 999px; font-weight: 600; }
-      .line .speaker.me b { background: var(--sel); color: var(--accent); }
+      .speaker-name { max-width: 100%; padding: 1px 7px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-weight: 600; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: pointer; }
+      .speaker-name:hover { box-shadow: inset 0 0 0 1px currentColor; }
+      .line .speaker.me .speaker-name { background: var(--sel); color: var(--accent); }
+      .line .speaker.participant .speaker-name { background: hsl(var(--voice-hue) 65% 45% / 0.15); color: hsl(var(--voice-hue) 60% 30%); }
+      @media (prefers-color-scheme: dark) {
+        .line .speaker.participant .speaker-name { color: hsl(var(--voice-hue) 70% 78%); }
+      }
+      .speaker-dialog { width: min(380px, calc(100vw - 48px)); padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: 0 16px 48px rgb(0 0 0 / 0.28); }
+      .speaker-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+      .speaker-dialog h2 { margin: 0 0 4px; font-size: 15px; }
+      .speaker-dialog input { width: 100%; margin: 12px 0 4px; }
+      .speaker-dialog .error { min-height: 1.4em; margin: 0; font-size: 12px; color: var(--rec); }
+      .speaker-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
       .line.playing, .line.found { --line-mark: var(--sel); margin-left: -8px; margin-right: -8px; padding: 0 8px; border-radius: 4px; background: var(--line-mark); box-shadow: 0 0 0 3px var(--line-mark); }
       .line.found { --line-mark: color-mix(in srgb, var(--warn) 22%, transparent); }
       .time-mark { flex-shrink: 0; align-self: flex-start; padding: 0; border: 0; border-radius: 4px; background: transparent; text-align: left; }
@@ -485,6 +496,7 @@
               <label class="setting"><span data-i18n="keepRunning.label">Continuar rodando ao fechar a janela<small data-i18n="keepRunning.hint">Fica um ícone na bandeja (barra de menus no Mac) e o atalho segue funcionando. Para encerrar, use Sair nesse ícone</small></span><input type="checkbox" id="keep-running" class="switch" role="switch" /></label>
               <div class="setting"><span data-i18n="mic.label">Microfone<small id="mic-hint">Escolha o mesmo microfone que você usa na reunião</small></span><select id="mic-device" aria-label="Microfone" data-i18n-aria-label="mic.label"></select></div>
               <label class="setting"><span data-i18n="userName.label">Seu nome<small data-i18n="userName.hint">Aparece nas suas falas, na transcrição e no resumo. Em branco, elas ficam como "Eu"</small></span><input id="user-name" maxlength="40" autocomplete="off" spellcheck="false" /></label>
+              <label class="setting"><span data-i18n="participants.label">Separar os participantes pela voz<small data-i18n="participants.hint">Com a transcrição local, cada pessoa do outro lado aparece como "Participante 1", "Participante 2", e você dá o nome de cada uma na transcrição. Baixa 46 MB na primeira vez e o processamento leva um pouco mais</small></span><input type="checkbox" id="tell-participants-apart" class="switch" role="switch" /></label>
               <div id="output-row" class="setting" hidden><span data-i18n="output.label">Som do PC<small id="output-hint"></small></span><button type="button" id="open-sound-settings" class="test-btn" data-i18n="output.open">Abrir som do Windows</button></div>
             </div>
           </section>
@@ -569,6 +581,18 @@
         <button type="button" id="restore-dismiss" class="test-btn" data-i18n="action.cancel">Cancelar</button>
         <button type="button" id="restore-confirm" class="test-btn primary-btn"></button>
       </footer>
+    </dialog>
+    <dialog id="speaker-dialog" class="speaker-dialog" aria-labelledby="speaker-title" aria-describedby="speaker-hint">
+      <form id="speaker-form">
+        <h2 id="speaker-title"></h2>
+        <p id="speaker-hint" class="muted" data-i18n="speaker.hint">O nome vale para todas as falas dessa pessoa nesta reunião. Com o nome de alguém que já está na reunião, as falas das duas se juntam.</p>
+        <input id="speaker-name" autocomplete="off" spellcheck="false" aria-labelledby="speaker-title" />
+        <p id="speaker-error" class="error" role="alert"></p>
+        <footer>
+          <button type="button" id="speaker-cancel" class="test-btn" data-i18n="action.cancel">Cancelar</button>
+          <button type="submit" class="test-btn primary-btn" data-i18n="speaker.save">Salvar nome</button>
+        </footer>
+      </form>
     </dialog>
     <script type="module" src="renderer.js"></script>
   </body>

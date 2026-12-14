@@ -412,6 +412,69 @@ test('shows who said each line of the transcript, and keeps it when copying, sea
   })
 })
 
+const VOICES_ID = '2026-01-19 10-00-00'
+const VOICES_TRANSCRIPT = '[00:00] Lucas: Quem envia a proposta?\n[00:05] Participante 1: Eu envio até sexta.\n[00:09] Participante 2: Eu reviso na segunda.\n[00:14] Participante 1: Combinado.\n'
+const VOICES_SUMMARY = '# Proposta\n\n## Próximos passos\n\n- [ ] Participante 1: enviar a proposta\n- [ ] Participante 2: revisar a proposta\n'
+
+function homeWithParticipants() {
+  const folder = homeWithOneMeeting()
+  const dir = meetingDirIn(folder, VOICES_ID)
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, 'transcricao.md'), VOICES_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'transcricao-bruta.md'), VOICES_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'resumo.md'), VOICES_SUMMARY)
+  fs.writeFileSync(path.join(dir, 'falantes.json'), JSON.stringify({ me: 'Lucas', others: 'Participantes', p1: 'Participante 1', p2: 'Participante 2' }))
+  return folder
+}
+
+test('names each participant told apart by voice, and gives one a name from the transcript', async () => {
+  const home = homeWithParticipants()
+  const saved = (file: string) => fs.readFileSync(path.join(meetingDirIn(home, VOICES_ID), file), 'utf8')
+  await launchedIn(home, async (window, startupErrors) => {
+    const names = window.locator('#panel-transcript .line .speaker')
+    const dialog = window.locator('#speaker-dialog')
+    const messages: Record<string, Record<string, string>> = MESSAGES
+    const text = messages[(await window.evaluate('document.documentElement.lang')) as string]
+    const renameTo = async (current: string, name: string) => {
+      const rename = names.getByRole('button', { name: text['speaker.rename'].replace('{name}', current) })
+      await rename.first().click()
+      assert.equal(await dialog.locator('#speaker-title').textContent(), text['speaker.whoIs'].replace('{name}', current))
+      assert.equal(await dialog.locator('#speaker-name').inputValue(), current)
+      await dialog.locator('#speaker-name').fill(name)
+      await dialog.locator('#speaker-name').press('Enter')
+    }
+    await window.locator('#tab-transcript').click()
+    await names.first().waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Participante 1', 'Participante 2', 'Participante 1'])
+    assert.deepEqual(await names.evaluateAll((tags) => tags.map((tag) => tag.className)), ['speaker me', 'speaker participant', 'speaker participant', 'speaker participant'])
+    const hues = (await window.evaluate("[...document.querySelectorAll('#panel-transcript .line .speaker')].map((tag) => tag.style.getPropertyValue('--voice-hue'))")) as string[]
+    assert.ok(hues[1] && hues[1] === hues[3] && hues[1] !== hues[2] && hues[0] === '', hues.join())
+
+    await renameTo('Participante 1', '   ')
+    await dialog.locator('#speaker-error').getByText(text['error.invalidSpeakerName']).waitFor()
+    await dialog.locator('#speaker-cancel').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(saved('transcricao.md'), VOICES_TRANSCRIPT)
+
+    await renameTo('Participante 1', 'Ana Souza')
+    await names.getByText('Ana Souza').first().waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Ana Souza', 'Participante 2', 'Ana Souza'])
+    assert.equal(saved('transcricao.md'), VOICES_TRANSCRIPT.replaceAll('Participante 1:', 'Ana Souza:'))
+    assert.equal(saved('transcricao-bruta.md'), VOICES_TRANSCRIPT.replaceAll('Participante 1:', 'Ana Souza:'))
+    assert.equal(saved('resumo.md'), VOICES_SUMMARY.replace('Participante 1', 'Ana Souza'))
+    await window.locator('#tab-summary').click()
+    await window.locator('#panel-summary').getByText('Ana Souza: enviar a proposta').waitFor()
+
+    await window.locator('#tab-transcript').click()
+    await renameTo('Participante 2', 'ana souza')
+    await dialog.waitFor({ state: 'hidden' })
+    await window.locator('#panel-transcript').getByText('Eu reviso na segunda.').waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Ana Souza', 'Ana Souza', 'Ana Souza'])
+    assert.deepEqual(JSON.parse(saved('falantes.json')), { me: 'Lucas', others: 'Participantes', p1: 'Ana Souza' })
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
 test('keeps the name typed in Seu nome, without what a name cannot have', async () => {
   await launchedIn(homeWithOneMeeting(), async (window) => {
     const savedName = async () => ((await window.evaluate('window.api.getSettings()')) as Settings).userName

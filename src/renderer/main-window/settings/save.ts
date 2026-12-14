@@ -27,6 +27,7 @@ export function readSettings(): Settings {
     llmProfiles: profilesOf('llm'),
     summaryLanguage: $<HTMLSelectElement>('#summary-language').value,
     userName: $<HTMLInputElement>('#user-name').value,
+    tellParticipantsApart: $<HTMLInputElement>('#tell-participants-apart').checked,
     ...readSummaryWriting(),
   }
 }

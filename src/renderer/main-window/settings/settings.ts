@@ -83,6 +83,7 @@ export function initSettings() {
   $('#user-name').oninput = saveSoon
   // The main process saves the name cleaned; leaving the field shows what was actually kept.
   $('#user-name').onchange = () => showUserName($<HTMLInputElement>('#user-name').value)
+  $('#tell-participants-apart').onchange = saveSoon
 }
 
 function showUserName(name: string | undefined) {
@@ -94,6 +95,7 @@ export async function loadSettings() {
   await loadLocalModels()
   state.settingsSummaryLanguage = settings.summaryLanguage
   showUserName(settings.userName)
+  $<HTMLInputElement>('#tell-participants-apart').checked = settings.tellParticipantsApart !== false
   state.settingsSummaryStyle = settings.summaryStyle
   loadSummaryWriting(settings)
   buildProviderGroups(settings)

@@ -16,7 +16,8 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 
 ## O que dá para fazer com as reuniões
 
-- **Quem falou:** a transcrição separa as suas falas ("Eu", ou o nome que você informar em Configurações > Gravação) das falas dos outros participantes, comparando o microfone com o som do computador. Funciona melhor com fone e com a transcrição local; os outros participantes aparecem como um grupo só.
+- **Quem falou:** a transcrição separa as suas falas ("Eu", ou o nome que você informar em Configurações > Gravação) das falas dos outros participantes, comparando o microfone com o som do computador. Funciona melhor com fone e com a transcrição local.
+- **Cada participante:** com a transcrição local, as pessoas do outro lado são separadas pela voz e aparecem como "Participante 1", "Participante 2". Clique no nome numa linha da transcrição para dizer quem é: o nome vale para todas as falas dela na reunião e entra no resumo, e dar a duas pessoas o mesmo nome junta as duas. Num arquivo importado, todas as vozes viram participantes. Os dois modelos de voz (46 MB) são baixados na primeira reunião, e dá para desligar em Configurações > Gravação. Com a transcrição na nuvem os outros continuam como um grupo só.
 - **Tipo de reunião:** o resumo pode ser organizado para reunião geral, 1:1, daily, cliente ou vendas, e entrevista. O padrão fica em Configurações > Revisão e resumo, e cada reunião pode ter o seu.
 - **Nomes e termos:** uma lista de nomes de pessoas, empresas e siglas para a IA escrever certo, e instruções que valem para todo resumo ("liste as decisões primeiro", por exemplo).
 - **Perguntar:** a aba Perguntar responde perguntas sobre a reunião aberta, só com o que foi dito nela, e mostra o momento de cada informação.

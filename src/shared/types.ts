@@ -33,6 +33,8 @@ export interface Settings {
   summaryLanguage: string
   /** What the user's own lines are called in a transcript. Empty, or missing in settings from before it existed, calls them "Me". */
   userName?: string
+  /** False keeps everyone heard through the computer as one group; anything else tells them apart by voice. */
+  tellParticipantsApart?: boolean
   /** One of SUMMARY_STYLES: the kind of meeting the summaries are organized for. */
   summaryStyle: string
   /** What the user asks of every summary, as typed. */

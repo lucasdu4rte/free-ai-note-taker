@@ -3,10 +3,13 @@ import { meetingHtml } from '../../../shared/meeting-html.ts'
 import { questionsText } from '../../../shared/meeting-questions.ts'
 import { parseSummary, parseTranscript, splitTimeMarks, timeMarkSeconds, transcriptRowOfLine } from '../../../shared/notes.ts'
 import type { SummarySection, TranscriptLine } from '../../../shared/notes.ts'
+import { isParticipant } from '../../../shared/speakers.ts'
+import type { ParticipantKey } from '../../../shared/speakers.ts'
 import { $, api, el } from '../dom.ts'
 import { tasksChanged } from '../tasks/changes.ts'
 import { bringIntoView, initPlayback, markPlayingLine, timeMark } from './playback.ts'
 import { shown } from './shown-meeting.ts'
+import { askSpeakerName } from './speaker-name.ts'
 import { flashMeetingStatus } from './status.ts'
 
 type MeetingTab = 'summary' | 'transcript' | 'ask'
@@ -66,8 +69,16 @@ function speakerTag({ speaker }: TranscriptLine) {
   if (!shown.speakers) return undefined
   if (!speaker) return el('span', { className: 'speaker' })
   const name = shown.speakers[speaker]
-  return el('span', { className: `speaker ${speaker}`, title: name }, el('b', { textContent: name }))
+  const rename = t('speaker.rename', { name })
+  const button = el('button', { type: 'button', className: 'speaker-name', textContent: name, title: rename, ariaLabel: rename, onclick: () => askSpeakerName(speaker) })
+  const tag = el('span', { className: `speaker ${isParticipant(speaker) ? 'participant' : speaker}` }, button)
+  if (isParticipant(speaker)) tag.style.setProperty('--voice-hue', String(voiceHue(speaker)))
+  return tag
 }
+
+// Blue is the user's own colour; these keep away from it and from each other.
+const VOICE_HUES = [150, 25, 285, 340, 185, 55]
+const voiceHue = (participant: ParticipantKey) => VOICE_HUES[(Number(participant.slice(1)) - 1) % VOICE_HUES.length]
 
 function transcriptRow(line: TranscriptLine) {
   const { time, text } = line

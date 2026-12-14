@@ -1,5 +1,6 @@
 // The IPC contract: everything the preload script exposes to the windows as `window.api`.
 // The preload implements this interface and the main process answers each channel in src/main.
+import type { Speaker } from './speakers.ts'
 import type {
   AskResult,
   AudioFileChoice,
@@ -118,6 +119,8 @@ export interface Api {
   readMeeting: (id: string) => Promise<MeetingDetails>
   toggleTask: (id: string, index: number, done: boolean) => Promise<void>
   renameMeeting: (id: string, title: string) => Promise<void>
+  /** Calls one speaker of the meeting's transcript by another name. */
+  renameSpeaker: (id: string, speaker: Speaker, name: string) => Promise<void>
   meetingMenu: (id: string, canDelete: boolean, locked: boolean) => void
   lockMeeting: (id: string, locked: boolean) => Promise<void>
   setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>
