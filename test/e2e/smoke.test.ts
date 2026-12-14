@@ -18,6 +18,8 @@ const MEETING_TITLE = 'Planejamento do trimestre'
 const SUMMARY = `# ${MEETING_TITLE}\n\n## Resumo\n\n- Orçamento aprovado para o trimestre.\n\n## Tarefas\n\n- [ ] Ana: enviar a proposta revisada\n`
 const TRANSCRIPT = '[00:00] Vamos começar pelo orçamento.\n[00:12] O orçamento foi aprovado.\n'
 const SETTINGS_PAGES = ['transcription', 'llm', 'recording', 'backup', 'appearance', 'agents', 'about']
+// A player in this state holds no file, so it cannot go back to read one that was deleted.
+const HAVE_NOTHING = 0
 const FAKE_API_KEY = 'sk-proj-e2eFakeKeyZx9mQ2vL7kT4bN8cR1wY6uE3aS5dF0gH2jK4lP7o'
 
 let home: string
@@ -102,6 +104,7 @@ test('plays the audio from a time mark, which is plain text while the meeting ha
   fs.rmSync(audio)
   await reopenMeeting()
   await page.locator('#player').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate("document.querySelector('#player').readyState"), HAVE_NOTHING)
 })
 
 test('searches what was said in every meeting, without needing the accents, and opens the line found', async () => {
@@ -282,8 +285,15 @@ test('keeps the recording overlay hidden until a recording starts', async () => 
   assert.equal(overlayIsVisible, false)
 })
 
+// The audio test deletes the file under a player that has it open, and Chromium logs each read it still tries
+// before the app lets go of the file. That the app does let go is checked there.
+const isReadOfTheDeletedAudio = (error: string) => error.startsWith('Failed to load resource: net::ERR_FILE_NOT_FOUND') && error.endsWith(`/${encodeURIComponent(MEETING_ID)}/audio.wav`)
+
 test('runs without script errors', () => {
-  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(
+    pageErrors.filter((error) => !isReadOfTheDeletedAudio(error)),
+    [],
+  )
 })
 
 async function launchedIn(folder: string, check: (window: Page, startupErrors: string[]) => Promise<void>) {
@@ -351,9 +361,10 @@ test('still lists the meetings and readies Record when one area of the window ca
     assert.match((await window.locator('#app-version').textContent()) ?? '', /\d+\.\d+\.\d+/)
     assert.notEqual(await window.locator('#shortcut-setting').textContent(), '')
     assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
-    assert.equal(await window.locator('#app-notices .notice').count(), 1)
-    assert.equal(startupErrors.length, 1)
-    assert.match(startupErrors.join(), /^Could not load the preferences:/)
+    const notices = await window.locator('#app-notices .notice').allTextContents()
+    assert.equal(startupErrors.length, 1, startupErrors.join('\n'))
+    assert.match(startupErrors[0], /^Could not load the preferences:/)
+    assert.equal(notices.length, 1, notices.join('\n'))
   })
 })
 
