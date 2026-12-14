@@ -33,6 +33,7 @@ npm run test:e2e
 | `npm test` | Testes de unidade (`node --test`, sem abrir o app). |
 | `npm run check` | Os três acima, em sequência. |
 | `npm run test:e2e` | Compila, abre o app de verdade numa pasta descartável e confere as telas principais. |
+| `npm run test:e2e:packaged` | Os mesmos testes no app empacotado: aponte `E2E_EXECUTABLE` para o executável dentro de `dist/`. O workflow `Build` roda isso antes de publicar. |
 
 O workflow `CI` roda tudo isso no macOS e no Windows a cada pull request.
 
