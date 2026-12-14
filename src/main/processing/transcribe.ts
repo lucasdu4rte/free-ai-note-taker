@@ -17,11 +17,21 @@ export interface SpeechSegment {
   spans?: TimeSpan[]
 }
 
-/** What was said from `start` on, in seconds. `spans` are the stretches of the recording it was heard in. */
+/** A word of a line and when it starts in the recording, in seconds. */
+export interface TimedWord {
+  start: number
+  text: string
+}
+
+/**
+ * What was said from `start` on, in seconds. `spans` are the stretches of the recording it was heard in, and `words`
+ * the text word by word, when the engine times them: joined by spaces they are `text`.
+ */
 export interface TranscribedLine {
   start: number
   text: string
   spans?: TimeSpan[]
+  words?: TimedWord[]
 }
 
 interface Chunk {
@@ -92,10 +102,26 @@ export async function transcribeLocal(segments: SpeechSegment[], files: ModelFil
     onStatus(t('status.transcribingLocal', { i: i + 1, n: segments.length }))
     const stream = recognizer.createStream()
     stream.acceptWaveform({ samples: segment.samples, sampleRate: SAMPLE_RATE })
-    const { text } = await recognizer.decodeAsync(stream)
-    if (text.trim()) lines.push({ start: segment.start, text: text.trim(), spans: spansOf(segment) })
+    const { text, tokens, timestamps } = await recognizer.decodeAsync(stream)
+    if (text.trim()) lines.push({ start: segment.start, text: text.trim(), spans: spansOf(segment), words: timedWords(text.trim(), tokens, timestamps, segment.start) })
   }
   return lines
+}
+
+/**
+ * The words of a line from the pieces the engine timed, each `timestamps` entry counted from `offset` seconds. A piece
+ * that starts with a space starts a word. Undefined when the pieces are not timed or do not add up to the text, as
+ * with Whisper or a language written without spaces.
+ */
+export function timedWords(text: string, tokens: string[] = [], timestamps: number[] = [], offset = 0): TimedWord[] | undefined {
+  if (!tokens.length || tokens.length !== timestamps.length) return undefined
+  const words: TimedWord[] = []
+  tokens.forEach((token, index) => {
+    const last = words.at(-1)
+    if (last && !token.startsWith(' ')) last.text += token
+    else words.push({ start: offset + timestamps[index], text: token.trimStart() })
+  })
+  return words.map((word) => word.text).join(' ') === text ? words : undefined
 }
 
 export async function transcribeCloud(segments: SpeechSegment[], config: TranscriptionRequestConfig, onStatus: OnStatus) {

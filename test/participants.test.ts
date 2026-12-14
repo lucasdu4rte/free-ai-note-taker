@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MIN_PARTICIPANT_SECONDS, MIN_SHARE_OF_LINE, MIN_VOICE_SECONDS, tellParticipantsApart } from '../src/main/processing/participants.ts'
+import { MIN_PARTICIPANT_SECONDS, MIN_SHARE_OF_LINE, MIN_VOICE_SECONDS, splitAtVoiceChanges, tellParticipantsApart } from '../src/main/processing/participants.ts'
 import type { VoiceTurn } from '../src/main/processing/participants.ts'
 import type { TimeSpan } from '../src/main/processing/speaker-labels.ts'
+import { timedWords } from '../src/main/processing/transcribe.ts'
+import type { TranscribedLine } from '../src/main/processing/transcribe.ts'
 
 const line = (start: number, end: number): TimeSpan[] => [{ start, end }]
 const turn = (voice: number, start: number, end: number): VoiceTurn => ({ voice, start, end })
@@ -90,4 +92,82 @@ test('a line with almost none of any voice keeps what the sides said of it', () 
 
 test('with no voices found, the lines are exactly what the sides said', () => {
   assert.deepEqual(tellParticipantsApart([line(0, 5), line(5, 10), line(10, 15)], ['me', 'others', undefined], []), { saidBy: ['me', 'others', undefined], voices: new Map() })
+})
+
+/** A line that starts at `start` with one word a second, as the transcription gives it. */
+function spoken(start: number, text: string): TranscribedLine {
+  const words = text.split(' ').map((word, index) => ({ start: start + index, text: word }))
+  return { start, text, spans: [{ start, end: start + words.length }], words }
+}
+
+const written = (lines: TranscribedLine[]) => lines.map(({ start, text }) => `${start} ${text}`)
+
+test('a line two people speak in is cut where the voice changes', () => {
+  const lines = [spoken(10, 'how long was it fifty one feet long')]
+
+  const cut = splitAtVoiceChanges(lines, [turn(0, 10, 14), turn(1, 14, 18)])
+
+  assert.deepEqual(written(cut), ['10 how long was it', '14 fifty one feet long'])
+  assert.deepEqual(
+    cut.map((piece) => piece.spans),
+    [[{ start: 10, end: 14 }], [{ start: 14, end: 18 }]],
+  )
+})
+
+test('a line one voice speaks in stays whole, and so does one whose words are not timed', () => {
+  const oneVoice = spoken(0, 'the same person all the way through')
+  const untimed: TranscribedLine = { start: 20, text: 'minutes of talk from a service that times nothing', spans: [{ start: 20, end: 80 }] }
+
+  assert.deepEqual(splitAtVoiceChanges([oneVoice, untimed], [turn(0, 0, 7), turn(0, 20, 50), turn(1, 50, 80)]), [oneVoice, untimed])
+})
+
+test('a single word on the other side of a change of voice does not cut the line', () => {
+  const lines = [spoken(0, 'this is all said by one person here')]
+
+  assert.equal(splitAtVoiceChanges(lines, [turn(0, 0, 3), turn(1, 3, 4), turn(0, 4, 8)]).length, 1)
+  assert.equal(splitAtVoiceChanges(lines, [turn(1, 0, 1), turn(0, 1, 8)]).length, 1)
+  assert.equal(splitAtVoiceChanges(lines, [turn(0, 0, 7), turn(1, 7, 8)]).length, 1)
+})
+
+test('the cut moves to the end of a sentence that is a word or two away', () => {
+  const lines = [spoken(0, 'is that right? yes it is and more')]
+
+  const cut = splitAtVoiceChanges(lines, [turn(0, 0, 4), turn(1, 4, 8)])
+
+  assert.deepEqual(written(cut), ['0 is that right?', '3 yes it is and more'])
+})
+
+test('a word said in a short pause goes with the nearest voice, and one far from any voice with the word before it', () => {
+  const lines = [spoken(0, 'one two three four five six seven eight')]
+
+  const cut = splitAtVoiceChanges(lines, [turn(0, 0, 2.5), turn(1, 3.2, 5.5)])
+
+  assert.deepEqual(written(cut), ['0 one two three', '3 four five six seven eight'])
+})
+
+test('a line cut in three keeps every word, in order', () => {
+  const lines = [spoken(0, 'a b c d e f g h i')]
+
+  const cut = splitAtVoiceChanges(lines, [turn(0, 0, 3), turn(1, 3, 6), turn(0, 6, 9)])
+
+  assert.deepEqual(written(cut), ['0 a b c', '3 d e f', '6 g h i'])
+  assert.equal(cut.map((piece) => piece.text).join(' '), lines[0].text)
+})
+
+test('the pieces the engine times become words, each starting where its first piece does', () => {
+  const tokens = [' Ye', 'ah', '.', ' And', ' you', ' wor', 'ked']
+  const timestamps = [0.08, 0.16, 0.16, 0.32, 0.48, 0.56, 0.72]
+
+  assert.deepEqual(timedWords('Yeah. And you worked', tokens, timestamps, 100), [
+    { start: 100.08, text: 'Yeah.' },
+    { start: 100.32, text: 'And' },
+    { start: 100.48, text: 'you' },
+    { start: 100.56, text: 'worked' },
+  ])
+})
+
+test('pieces that are not timed, or do not add up to the text, give no words', () => {
+  assert.equal(timedWords('some text'), undefined)
+  assert.equal(timedWords('some text', [' some', ' text'], [0.1]), undefined)
+  assert.equal(timedWords('some text', [' other', ' words'], [0.1, 0.2]), undefined)
 })

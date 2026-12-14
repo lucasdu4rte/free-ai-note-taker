@@ -31,7 +31,7 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
   - `pipeline.ts`: as três etapas e o que cada uma grava.
   - `transcribe.ts`, `transcribe-worker.ts`, `models.ts`, `wav.ts`: transcrição local e download dos modelos.
   - `speaker-labels.ts`: decide quem falou cada linha a partir da trilha de atividade.
-  - `diarization.ts`, `participants.ts`: acham as vozes da gravação e dizem qual participante falou cada linha.
+  - `diarization.ts`, `participants.ts`: acham as vozes da gravação, cortam a linha em que a voz muda e dizem qual participante falou cada uma.
   - `llm.ts`, `anthropic.ts`: serviços de IA, com reserva e novas tentativas. `review-check.ts` recusa uma revisão que cortou ou inventou texto.
   - `summary-prompts.ts`: o que as escolhas do usuário acrescentam aos prompts (tipo de reunião, nomes e termos, instruções).
   - `ask.ts`: monta a pergunta sobre uma reunião e confere as marcações de tempo da resposta.

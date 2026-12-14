@@ -8,7 +8,8 @@ import { localModel } from '../../shared/local-models.ts'
 import { speechSegments, transcribeCloud, transcribeLocal } from './transcribe.ts'
 import { labelSpeakers } from './speaker-labels.ts'
 import { ensureVoiceModels, voiceTurns } from './diarization.ts'
-import { tellParticipantsApart } from './participants.ts'
+import { splitAtVoiceChanges, tellParticipantsApart } from './participants.ts'
+import type { VoiceTurn } from './participants.ts'
 import { cleanTranscript, completeWithFallback, speakersInstruction, summarize, withTestLimits } from './llm.ts'
 import { processingGuidance, withGuidance } from './summary-prompts.ts'
 import { encodeWav, repairWavHeader } from './wav.ts'
@@ -174,27 +175,33 @@ export async function transcribe(audioPath: string, config: MeetingTranscription
     : await transcribeCloud(segments, config, onStatus)
   const { speakers, participantsLanguage } = config
   if (!speakers) return { text: writtenTranscript(lines, [], undefined) }
-  const sides = labelSpeakers(lines.map(spansOfLine), readActivityTrack(path.join(path.dirname(audioPath), FILES.speakerActivity)))
+  const activity = readActivityTrack(path.join(path.dirname(audioPath), FILES.speakerActivity))
   // A line from the cloud is minutes of talk by several people, and no single voice said it.
-  const saidBy = local && participantsLanguage ? await withParticipants(samples, lines, sides, modelsDir, onStatus) : sides
-  return namedTranscript(lines, saidBy, speakers, participantsLanguage)
+  const turns = local && participantsLanguage ? await voiceTurnsIn(samples, modelsDir, onStatus) : undefined
+  if (!turns) return namedTranscript(lines, labelSpeakers(lines.map(spansOfLine), activity), speakers)
+  const eachByOneVoice = splitAtVoiceChanges(lines, turns)
+  const sides = labelSpeakers(eachByOneVoice.map(spansOfLine), activity)
+  return namedTranscript(eachByOneVoice, withParticipants(eachByOneVoice, sides, turns), speakers, participantsLanguage)
 }
 
 const spansOfLine = (line: TranscribedLine) => line.spans ?? []
 
 // Telling the voices apart is an extra: without its models (no internet on the first use) or when it fails, the
 // transcript still says which lines are the user's and which are the others'.
-async function withParticipants(samples: Float32Array, lines: TranscribedLine[], sides: (Speaker | undefined)[], modelsDir: string, onStatus: OnStatus) {
+async function voiceTurnsIn(samples: Float32Array, modelsDir: string, onStatus: OnStatus) {
   try {
-    const turns = await voiceTurns(samples, await ensureVoiceModels(modelsDir, onStatus), onStatus)
-    const { saidBy } = tellParticipantsApart(lines.map(spansOfLine), sides, turns)
-    const participants = new Set(saidBy.filter(isParticipant))
-    // One voice in a file with nothing else to go by (a lecture, a voice memo) is not a meeting's participant.
-    return participants.size === 1 && !sides.some(Boolean) ? sides : saidBy
+    return await voiceTurns(samples, await ensureVoiceModels(modelsDir, onStatus), onStatus)
   } catch (error) {
     onStatus(t('status.voicesNotToldApart', { error: error instanceof Error ? error.message : String(error) }))
-    return sides
+    return undefined
   }
+}
+
+function withParticipants(lines: TranscribedLine[], sides: (Speaker | undefined)[], turns: VoiceTurn[]) {
+  const { saidBy } = tellParticipantsApart(lines.map(spansOfLine), sides, turns)
+  const participants = new Set(saidBy.filter(isParticipant))
+  // One voice in a file with nothing else to go by (a lecture, a voice memo) is not a meeting's participant.
+  return participants.size === 1 && !sides.some(Boolean) ? sides : saidBy
 }
 
 function namedTranscript(lines: TranscribedLine[], saidBy: (Speaker | undefined)[], speakers: SpeakerNames, participantsLanguage = ''): Transcription {
