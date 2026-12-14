@@ -9,6 +9,7 @@ import { $, api, el } from '../dom.ts'
 import { tasksChanged } from '../tasks/changes.ts'
 import { bringIntoView, initPlayback, markPlayingLine, timeMark } from './playback.ts'
 import { shown } from './shown-meeting.ts'
+import { withMoments } from './moments.ts'
 import { askSpeakerName } from './speaker-name.ts'
 import { flashMeetingStatus } from './status.ts'
 
@@ -95,7 +96,8 @@ export function renderTranscript(transcript: string | undefined) {
     $('#panel-transcript').replaceChildren(el('p', { className: 'muted', textContent: t('transcript.empty') }))
     return
   }
-  $('#panel-transcript').replaceChildren(el('div', { className: 'card' }, ...lines.map(transcriptRow)))
+  const starts = lines.map((line) => timeMarkSeconds(line.time))
+  $('#panel-transcript').replaceChildren(el('div', { className: 'card' }, ...withMoments(lines.map(transcriptRow), starts)))
   markPlayingLine()
 }
 

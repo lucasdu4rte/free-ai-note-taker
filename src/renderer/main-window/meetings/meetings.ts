@@ -6,12 +6,13 @@ import { initMeetingContent } from './content.ts'
 import { initMeetingDetail, showMeeting, toggleLock } from './detail.ts'
 import { initMeetingList, refreshList } from './list.ts'
 import { initProcessing, processMeeting, resumeInterruptedMeetings } from './processing.ts'
+import { initMoments } from './moments.ts'
 import { initSpeakerName } from './speaker-name.ts'
 import { initMeetingSummaryLanguage } from './summary-language.ts'
 import { initMeetingSummaryStyle } from './summary-style.ts'
 
-// The reader was at some line of the transcript when they renamed its speaker, and stays there.
-async function showRenamedMeeting(id: string) {
+// The reader was at some line of the transcript when they changed something in it, and stays there.
+async function showMeetingWhereItWas(id: string) {
   const readingAt = $('#panel-transcript').scrollTop
   await refreshList()
   await showMeeting(id)
@@ -26,7 +27,8 @@ export function initMeetings() {
   initMeetingSummaryStyle()
   initMeetingAsk()
   initMeetingDetail()
-  initSpeakerName(showRenamedMeeting)
+  initSpeakerName(showMeetingWhereItWas)
+  initMoments(showMeetingWhereItWas)
   api.onMeetingMenuAction(async (id, action) => {
     if (action === 'toggle-lock') return toggleLock(id)
     await showMeeting(id)

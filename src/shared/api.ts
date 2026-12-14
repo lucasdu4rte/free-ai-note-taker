@@ -11,6 +11,7 @@ import type {
   CliPart,
   CliStatus,
   KeptVoices,
+  MarkedMoment,
   DownloadProgress,
   DragResult,
   ImportResult,
@@ -84,6 +85,9 @@ export interface OverlayApi {
   startDrag: () => void
   endDrag: () => Promise<DragResult>
   openSettings: () => void
+  /** Marks this moment of the recording under way. Null when nothing is being recorded or the meeting has too many moments. */
+  markMoment: () => Promise<MarkedMoment | null>
+  noteMoment: (index: number, note: string) => Promise<void>
 }
 
 export interface Api {
@@ -122,6 +126,7 @@ export interface Api {
   renameMeeting: (id: string, title: string) => Promise<void>
   /** Calls one speaker of the meeting's transcript by another name. */
   renameSpeaker: (id: string, speaker: Speaker, name: string) => Promise<void>
+  removeMoment: (id: string, index: number) => Promise<void>
   keptVoices: () => Promise<KeptVoices>
   forgetVoice: (name: string) => Promise<void>
   /** Forgets every known voice, and the voices of the participants nobody named yet. */

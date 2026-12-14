@@ -42,6 +42,7 @@ const api: Api = {
   toggleTask: (id, index, done) => ipcRenderer.invoke('meeting:toggle-task', id, index, done),
   renameMeeting: (id, title) => ipcRenderer.invoke('meeting:rename', id, title),
   renameSpeaker: (id, speaker, name) => ipcRenderer.invoke('meeting:rename-speaker', id, speaker, name),
+  removeMoment: (id, index) => ipcRenderer.invoke('meeting:remove-moment', id, index),
   keptVoices: () => ipcRenderer.invoke('voices:kept'),
   forgetVoice: (name) => ipcRenderer.invoke('voices:forget', name),
   forgetAllVoices: () => ipcRenderer.invoke('voices:forget-all'),
@@ -127,6 +128,8 @@ const api: Api = {
     startDrag: () => ipcRenderer.send('overlay:drag-start'),
     endDrag: () => ipcRenderer.invoke('overlay:drag-end'),
     openSettings: () => ipcRenderer.send('overlay:open-settings'),
+    markMoment: () => ipcRenderer.invoke('recording:mark-moment'),
+    noteMoment: (index, note) => ipcRenderer.invoke('recording:note-moment', index, note),
   },
 }
 

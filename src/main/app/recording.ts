@@ -6,14 +6,15 @@ import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
 import { freeMeetingId } from '../import/import-naming.ts'
 import { FILES } from '../meetings/meeting-files.ts'
 import { audioSeconds } from '../meetings/meeting-library.ts'
+import { addMoment, noteMoment } from '../meetings/meeting-moments.ts'
 import { clearProcessingMark, markProcessing } from '../meetings/processing-mark.ts'
-import { floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
+import { SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
 import { log } from './log.ts'
 import { hideOverlay, isOverlayCollapsed, overlayWindow, showOverlay } from './overlay.ts'
 import { meetingDir } from './paths.ts'
 import { assertRoomToRecord, protectRecording } from './recording-protection.ts'
 import { sendToMainWindow } from './windows.ts'
-import type { RecordingStopReason, Settings } from '../../shared/types.ts'
+import type { MarkedMoment, RecordingStopReason, Settings } from '../../shared/types.ts'
 import type { RecordingProtection } from './recording-protection.ts'
 
 const MIN_RECORDING_SECONDS = 3
@@ -25,6 +26,8 @@ interface ActiveRecording {
   activityFd: number | undefined
   protection: RecordingProtection
   writeFailed: boolean
+  /** How much audio is in the file, which is where in the recording "now" is. */
+  samplesWritten: number
 }
 
 let recording: ActiveRecording | null = null
@@ -79,7 +82,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
       fs.writeSync(activityFd, activityHeader())
       // If the app closes or crashes before the recording is stopped, the next start finds the mark and processes what was recorded.
       markProcessing(dir)
-      recording = { id, fd, activityFd, protection: protectRecording(askWindowToStop), writeFailed: false }
+      recording = { id, fd, activityFd, protection: protectRecording(askWindowToStop), writeFailed: false, samplesWritten: 0 }
       log.info(`recording ${id} started`)
       onRecordingChanged()
       const { llm } = await loadSettings()
@@ -105,6 +108,7 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     if (!recording || recording.writeFailed) return
     try {
       fs.writeSync(recording.fd, floatToInt16(samples))
+      recording.samplesWritten += samples.length
     } catch (error) {
       log.error('Could not write the recording', error)
       recording.writeFailed = true
@@ -122,6 +126,18 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
       fs.closeSync(current.activityFd)
       current.activityFd = undefined
     }
+  })
+
+  // A moment that could not be saved is told to whoever marked it, and the recording goes on.
+  ipcMain.handle('recording:mark-moment', (): MarkedMoment | null => {
+    if (!recording) return null
+    const seconds = Math.floor(recording.samplesWritten / SAMPLE_RATE)
+    const index = addMoment(meetingDir(recording.id), seconds)
+    return index === undefined ? null : { index, seconds }
+  })
+
+  ipcMain.handle('recording:note-moment', (_event, index: number, note: string) => {
+    if (recording) noteMoment(meetingDir(recording.id), index, note)
   })
 
   ipcMain.on('recording:level', (_event, level: number) => {
