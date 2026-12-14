@@ -285,8 +285,15 @@ test('keeps the recording overlay hidden until a recording starts', async () => 
   assert.equal(overlayIsVisible, false)
 })
 
+// The audio test deletes the file under a player that has it open, and Chromium logs each read it still tries
+// before the app lets go of the file. That the app does let go is checked there.
+const isReadOfTheDeletedAudio = (error: string) => error.startsWith('Failed to load resource: net::ERR_FILE_NOT_FOUND') && error.endsWith(`/${encodeURIComponent(MEETING_ID)}/audio.wav`)
+
 test('runs without script errors', () => {
-  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(
+    pageErrors.filter((error) => !isReadOfTheDeletedAudio(error)),
+    [],
+  )
 })
 
 async function launchedIn(folder: string, check: (window: Page, startupErrors: string[]) => Promise<void>) {
