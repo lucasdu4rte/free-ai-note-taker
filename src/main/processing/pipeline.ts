@@ -125,7 +125,8 @@ export async function processMeeting(
   const run: Record<Step, (report: OnStatus) => Promise<string>> = {
     transcribe: async (report) => {
       const participantsLanguage = settings.tellParticipantsApart === false ? undefined : speakerLanguage()
-      const knownVoices = participantsLanguage ? voices?.known : undefined
+      // Only the local transcription tells voices apart, and a config that goes to a service must not carry anyone's voice.
+      const knownVoices = participantsLanguage && settings.transcription.provider === 'local' ? voices?.known : undefined
       const config = { ...settings.transcription, speakers: speakers(), participantsLanguage, knownVoices, expectedWords: guidance.expectedWords }
       transcribed = await transcribeAudio(file(FILES.audio), config, modelsDir, report, signal)
       if (!transcribed.text) throw new Error(t('error.noSpeech'))

@@ -111,7 +111,8 @@ test('transcribing hands over the known voices only when asked to recognize them
     asked.push(config)
     return { text: '[00:01] Ana: bom dia', speakers: { ...SPEAKERS, p1: 'Ana' }, ...(measuredNow && { voiceprints: measuredNow }) }
   }
-  const settingsWith = (tellParticipantsApart: boolean) => ({ transcription: { provider: 'local' }, llm: { provider: 'custom' }, llmFallbacks: [], tellParticipantsApart }) as unknown as Settings
+  const settingsWith = (tellParticipantsApart: boolean, provider = 'local') =>
+    ({ transcription: { provider }, llm: { provider: 'custom' }, llmFallbacks: [], tellParticipantsApart }) as unknown as Settings
   const transcribedWith = (settings: Settings, voices?: MeetingVoices) => processMeeting(dir, settings, MODELS_DIR, () => {}, 'transcribe', transcribeAudio, undefined, voices).catch(() => {})
   const keep = (voiceprints: MeetingVoiceprints | undefined) => kept.push(voiceprints)
 
@@ -126,6 +127,9 @@ test('transcribing hands over the known voices only when asked to recognize them
   assert.deepEqual(kept, [{ p1: [0, 1] }, undefined])
 
   await transcribedWith(settingsWith(false), { known: [ana], keep })
+  assert.equal(asked.at(-1)?.knownVoices, undefined)
+
+  await transcribedWith(settingsWith(true, 'groq'), { known: [ana], keep })
   assert.equal(asked.at(-1)?.knownVoices, undefined)
 
   await transcribedWith(settingsWith(true))
