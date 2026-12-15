@@ -11,7 +11,8 @@ import { FILES, formatTime, processMeeting, speakerLanguageFor, transcribe, tran
 import { SAMPLE_RATE, encodeWav } from '../src/main/processing/wav.ts'
 import { ACTIVITY_FRAME_SAMPLES, activityHeader, decodeActivityTrack, levelByte } from '../src/shared/activity-track.ts'
 import { withSpeaker } from '../src/shared/speakers.ts'
-import type { MeetingTranscriptionConfig, TranscribeAudio } from '../src/main/processing/pipeline.ts'
+import type { KnownVoice, MeetingVoiceprints } from '../src/main/processing/known-voices.ts'
+import type { MeetingTranscriptionConfig, MeetingVoices, TranscribeAudio } from '../src/main/processing/pipeline.ts'
 import type { TranscribedLine } from '../src/main/processing/transcribe.ts'
 import type { LlmConfig, Settings } from '../src/shared/types.ts'
 
@@ -100,6 +101,41 @@ test('without an activity track, without names or without spans the transcript i
   assert.equal(transcriptText([], recorded, SPEAKERS), '')
 })
 
+test('transcribing hands over the known voices only when asked to recognize them, and keeps the voices it measured', async () => {
+  const dir = tmp()
+  const ana: KnownVoice = { name: 'Ana', prints: [[1, 0]] }
+  const asked: MeetingTranscriptionConfig[] = []
+  const kept: (MeetingVoiceprints | undefined)[] = []
+  let measuredNow: MeetingVoiceprints | undefined = { p1: [0, 1] }
+  const transcribeAudio: TranscribeAudio = async (_audioPath, config) => {
+    asked.push(config)
+    return { text: '[00:01] Ana: bom dia', speakers: { ...SPEAKERS, p1: 'Ana' }, ...(measuredNow && { voiceprints: measuredNow }) }
+  }
+  const settingsWith = (tellParticipantsApart: boolean, provider = 'local') =>
+    ({ transcription: { provider }, llm: { provider: 'custom' }, llmFallbacks: [], tellParticipantsApart }) as unknown as Settings
+  const transcribedWith = (settings: Settings, voices?: MeetingVoices) => processMeeting(dir, settings, MODELS_DIR, () => {}, 'transcribe', transcribeAudio, undefined, voices).catch(() => {})
+  const keep = (voiceprints: MeetingVoiceprints | undefined) => kept.push(voiceprints)
+
+  await transcribedWith(settingsWith(true), { known: [ana], keep })
+  assert.deepEqual(asked.at(-1)?.knownVoices, [ana])
+  assert.deepEqual(kept, [{ p1: [0, 1] }])
+
+  // What was measured before is of participants that the new transcription may number differently.
+  measuredNow = undefined
+  await transcribedWith(settingsWith(true), { known: undefined, keep })
+  assert.equal(asked.at(-1)?.knownVoices, undefined)
+  assert.deepEqual(kept, [{ p1: [0, 1] }, undefined])
+
+  await transcribedWith(settingsWith(false), { known: [ana], keep })
+  assert.equal(asked.at(-1)?.knownVoices, undefined)
+
+  await transcribedWith(settingsWith(true, 'groq'), { known: [ana], keep })
+  assert.equal(asked.at(-1)?.knownVoices, undefined)
+
+  await transcribedWith(settingsWith(true))
+  assert.equal(asked.at(-1)?.knownVoices, undefined)
+})
+
 test('the names follow the language of the audio, then the language of the summary, then the language of the app', () => {
   assert.equal(speakerLanguageFor('en', 'es', 'pt-BR'), 'en')
   assert.equal(speakerLanguageFor('', 'es', 'pt-BR'), 'es')
@@ -113,7 +149,8 @@ test('transcribing a meeting asks for the names of its language and saves them o
   let labelled = true
   const transcribeAudio: TranscribeAudio = async (_audioPath, config) => {
     asked.push(config)
-    return `[00:01] ${withSpeaker('bom dia pessoal', labelled ? config.speakers?.me : undefined)}\n[00:05] ${withSpeaker('bom dia', labelled ? config.speakers?.others : undefined)}`
+    const text = `[00:01] ${withSpeaker('bom dia pessoal', labelled ? config.speakers?.me : undefined)}\n[00:05] ${withSpeaker('bom dia', labelled ? config.speakers?.others : undefined)}`
+    return { text, ...(labelled && { speakers: config.speakers }) }
   }
   const server = await fakeApi(async (req, res) => {
     const { messages } = JSON.parse(await readBody(req)) as ChatRequest
@@ -133,7 +170,10 @@ test('transcribing a meeting asks for the names of its language and saves them o
   assert.equal(await transcribed(settingsWith('en', '', '  Lucas  Duarte ')), '[00:01] Lucas Duarte: bom dia pessoal\n[00:05] Others: bom dia')
   assert.deepEqual(JSON.parse(savedNames()), { me: 'Lucas Duarte', others: 'Others' })
   assert.deepEqual(asked.at(-1)?.speakers, { me: 'Lucas Duarte', others: 'Others' })
+  assert.equal(asked.at(-1)?.participantsLanguage, 'en')
   assert.equal(asked.at(-1)?.provider, 'local')
+  await transcribed({ ...settingsWith('en', '', ''), tellParticipantsApart: false })
+  assert.equal(asked.at(-1)?.participantsLanguage, undefined)
   assert.equal((await transcribed(settingsWith('', 'es', 'Participantes'))).split('\n')[0], '[00:01] Yo: bom dia pessoal')
 
   labelled = false
@@ -190,6 +230,13 @@ test('the summary prompt gains one sentence about the speakers, and none for a m
   assert.match(speakersInstruction({ me: 'Ana', others: 'Others' }), /"Ana:" são falas de Ana, que gravou a reunião,/)
 })
 
+test('the prompt names each participant told apart by voice as one person, and the group as whoever could not be told apart', () => {
+  assert.equal(
+    speakersInstruction({ me: 'Eu', others: 'Participantes', p2: 'Rui', p1: 'Participante 1' }),
+    '\nNa transcrição, as linhas que começam com "Eu:" são falas de quem gravou a reunião e as que começam com "Participante 1:", "Rui:" são cada uma de uma pessoa diferente entre as outras, e as que começam com "Participantes:" são das outras pessoas que não deu para distinguir: use isso para atribuir cada tarefa e cada decisão a quem de fato a assumiu.',
+  )
+})
+
 test('a long meeting tells who is who to each part it takes notes of, not to the request that joins the notes', async () => {
   const systems: string[] = []
   const server = await fakeApi(async (req, res) => {
@@ -215,7 +262,7 @@ test('a recording transcribed in the cloud names the user when only the micropho
     res.end(JSON.stringify({ text: 'bom dia pessoal' }))
   })
   const afterwards = oneAfterAnother(seconds(8), beep(1), seconds(1))
-  const transcribed = (dir: string) => transcribe(path.join(dir, FILES.audio), cloudTranscription(server), MODELS_DIR, () => {})
+  const transcribed = async (dir: string) => (await transcribe(path.join(dir, FILES.audio), cloudTranscription(server), MODELS_DIR, () => {})).text
 
   assert.match(await transcribed(recordingOf(voice(), afterwards)), /^\[00:0\d\] Eu: bom dia pessoal$/)
   assert.match(await transcribed(recordingOf(afterwards, voice())), /^\[00:0\d\] Participantes: bom dia pessoal$/)
@@ -227,7 +274,7 @@ test('a recording with no system audio, or with no activity track, is transcribe
     req.resume()
     res.end(JSON.stringify({ text: 'bom dia pessoal' }))
   })
-  const transcribed = (dir: string) => transcribe(path.join(dir, FILES.audio), cloudTranscription(server), MODELS_DIR, () => {})
+  const transcribed = async (dir: string) => (await transcribe(path.join(dir, FILES.audio), cloudTranscription(server), MODELS_DIR, () => {})).text
   const cutShort = recordingOf(voice(), oneAfterAnother(seconds(8), beep(1)))
   fs.writeFileSync(path.join(cutShort, FILES.speakerActivity), activityHeader().subarray(0, 3))
 
@@ -244,7 +291,7 @@ test('the local model transcribes a recording where the user speaks first and th
   const system = oneAfterAnother(seconds(8), voice(), seconds(1))
   const config: MeetingTranscriptionConfig = { provider: 'local', apiKey: '', localModel: 'parakeet-v3', speakers: SPEAKERS }
 
-  const transcript = await transcribe(path.join(recordingOf(mic, system), FILES.audio), config, MODELS_DIR, () => {})
+  const { text: transcript } = await transcribe(path.join(recordingOf(mic, system), FILES.audio), config, MODELS_DIR, () => {})
 
   const lines = transcript.split('\n')
   const firstOfTheOthers = lines.findIndex((line) => line.includes('] Participantes: '))

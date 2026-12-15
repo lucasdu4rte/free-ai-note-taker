@@ -3,6 +3,7 @@ import { t } from '../../shared/i18n.ts'
 import { parseTranscript, splitTimeMarks, timeMarkSeconds } from '../../shared/notes.ts'
 import { KEY_REQUIRED_PROVIDERS } from '../../shared/presets.ts'
 import { foldText } from '../../shared/search.ts'
+import { whoTheOthersAre } from './llm.ts'
 import type { Complete, OnStatus } from './llm.ts'
 import type { SpeakerNames } from '../../shared/speakers.ts'
 import type { LlmConfig, MeetingQuestion } from '../../shared/types.ts'
@@ -52,8 +53,8 @@ const COVERAGE: Record<TranscriptCoverage, string> = {
 }
 
 // Whoever asks is whoever recorded, so "what do I have to do?" is about the lines that carry their name.
-const whoIsWho = ({ me, others }: SpeakerNames) =>
-  `Na transcrição, as linhas que começam com "${me}:" são falas de quem gravou a reunião, que é quem faz a pergunta, e as que começam com "${others}:" são das outras pessoas.`
+const whoIsWho = (speakers: SpeakerNames) =>
+  `Na transcrição, as linhas que começam com "${speakers.me}:" são falas de quem gravou a reunião, que é quem faz a pergunta, e ${whoTheOthersAre(speakers)}.`
 
 // One rule per line, so a new rule is one more line.
 export const answerPrompt = (coverage: TranscriptCoverage, speakers?: SpeakerNames) =>

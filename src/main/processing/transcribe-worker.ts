@@ -1,7 +1,7 @@
 import { net } from 'electron'
 import { transcribe } from './pipeline.ts'
 import { setLocale } from '../../shared/i18n.ts'
-import type { MeetingTranscriptionConfig } from './pipeline.ts'
+import type { MeetingTranscriptionConfig, Transcription } from './pipeline.ts'
 
 /** What main.ts posts to start the transcription. */
 export interface TranscribeRequest {
@@ -11,10 +11,10 @@ export interface TranscribeRequest {
   locale: string
 }
 
-/** What the worker posts back: a `status` while it runs, then the `transcript` or the `error`. */
+/** What the worker posts back: a `status` while it runs, then the `transcription` or the `error`. */
 export interface TranscribeReply {
   status?: string
-  transcript?: string
+  transcription?: Transcription
   error?: string
 }
 
@@ -25,7 +25,7 @@ process.parentPort.once('message', async ({ data: { audioPath, config, modelsDir
   setLocale(locale)
   const send = (message: TranscribeReply) => process.parentPort.postMessage(message)
   try {
-    send({ transcript: await transcribe(audioPath, config, modelsDir, (status) => send({ status })) })
+    send({ transcription: await transcribe(audioPath, config, modelsDir, (status) => send({ status })) })
   } catch (error) {
     send({ error: error instanceof Error ? error.message : String(error) })
   }

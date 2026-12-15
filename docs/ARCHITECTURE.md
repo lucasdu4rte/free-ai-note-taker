@@ -31,10 +31,12 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
   - `pipeline.ts`: as três etapas e o que cada uma grava.
   - `transcribe.ts`, `transcribe-worker.ts`, `models.ts`, `wav.ts`: transcrição local e download dos modelos.
   - `speaker-labels.ts`: decide quem falou cada linha a partir da trilha de atividade.
+  - `diarization.ts`, `participants.ts`: acham as vozes da gravação, cortam a linha em que a voz muda e dizem qual participante falou cada uma.
+  - `voiceprints.ts`, `known-voices.ts`: medem a voz de cada participante e reconhecem as que o usuário já nomeou.
   - `llm.ts`, `anthropic.ts`: serviços de IA, com reserva e novas tentativas. `review-check.ts` recusa uma revisão que cortou ou inventou texto.
   - `summary-prompts.ts`: o que as escolhas do usuário acrescentam aos prompts (tipo de reunião, nomes e termos, instruções).
   - `ask.ts`: monta a pergunta sobre uma reunião e confere as marcações de tempo da resposta.
-- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas), `processing-mark.ts` (marca de processamento em andamento).
+- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas), `meeting-speakers.ts` (mudar o nome de quem falou), `voice-memory.ts` (as vozes nomeadas, guardadas na pasta do app e nunca na de reuniões), `processing-mark.ts` (marca de processamento em andamento).
 - `import/` transforma um arquivo de áudio ou vídeo em reunião: corta o arquivo em pedaços que a janela decodifica (`pieces.ts` e um `*-pieces.ts` por formato) e grava o resultado (`import-session.ts`, `import-naming.ts`).
 - `diagnostics/` é o log sem o Electron: `logger.ts` (arquivo com rodízio), `sanitize.ts` (tira chaves e caminhos pessoais), `processing-log.ts`, `window-errors.ts`, `report.ts`.
 - `backup/` faz o backup no Google Drive: `backup.ts` (o que enviar e restaurar), `backup-service.ts` (quando), `drive.ts` e `google-auth.ts` (a API do Google).

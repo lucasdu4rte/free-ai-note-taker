@@ -7,6 +7,7 @@ import { toggleTask } from '../../shared/notes.ts'
 import { isMeetingSummaryStyle } from '../../shared/summary-writing.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { readQuestions } from '../meetings/meeting-questions.ts'
+import { renameMeetingSpeaker } from '../meetings/meeting-speakers.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
 import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
@@ -14,7 +15,11 @@ import { meetingDir, modelsDir, notesDir } from './paths.ts'
 import { interruptedMeetings, notifyProcessingEnded, whileProcessing } from './processing-runs.ts'
 import { recordingId } from './recording.ts'
 import { transcribeInWorker } from './transcribe-in-worker.ts'
+import { voiceMemory } from './voices.ts'
 import type { IpcMainInvokeEvent } from 'electron'
+import { isParticipant } from '../../shared/speakers.ts'
+import type { Speaker } from '../../shared/speakers.ts'
+import type { MeetingVoiceprints } from '../processing/known-voices.ts'
 import type { MeetingMenuAction, Settings, Step } from '../../shared/types.ts'
 
 const MAX_TITLE_LENGTH = 120
@@ -52,7 +57,8 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       await whileProcessing(meetingDir(id), async () => {
         const settings = await loadSettings()
         steps.started(settings)
-        await processMeeting(meetingDir(id), settings, modelsDir(), steps.watching(report), from, transcribeInWorker, controller.signal)
+        const voices = { known: settings.recognizeVoices ? voiceMemory.known() : undefined, keep: (prints: MeetingVoiceprints | undefined) => voiceMemory.keepOfMeeting(id, prints) }
+        await processMeeting(meetingDir(id), settings, modelsDir(), steps.watching(report), from, transcribeInWorker, controller.signal, voices)
       })
       steps.finished()
       requestBackup()
@@ -143,10 +149,22 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
     }),
   )
 
+  ipcMain.handle(
+    'meeting:rename-speaker',
+    thenBackUp(async (_event: IpcMainInvokeEvent, id: string, speaker: Speaker, name: string) => {
+      // A run in progress reads and rewrites the same files.
+      if (processing.has(id)) throw new Error(t('error.renameWhileProcessing'))
+      const { personNamed } = renameMeetingSpeaker(meetingDir(id), speaker, name)
+      const voiceprint = isParticipant(speaker) && voiceMemory.ofMeeting(id)[speaker]
+      if (personNamed && voiceprint && (await loadSettings()).recognizeVoices) voiceMemory.remember(personNamed, voiceprint)
+    }),
+  )
+
   ipcMain.handle('meeting:delete', async (_event, id: string) => {
     if (id === recordingId()) throw new Error(t('error.stopBeforeDeleting'))
     if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error(t('error.meetingLocked'))
     await shell.trashItem(meetingDir(id))
+    voiceMemory.keepOfMeeting(id, undefined)
     rememberDeletedMeeting(id)
   })
 

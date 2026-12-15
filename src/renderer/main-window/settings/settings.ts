@@ -10,6 +10,7 @@ import { loadModels, modelsKeyOf, scheduleLoadModels } from './models.ts'
 import { setStatus } from './provider-status.ts'
 import { allGroups, buildProviderGroups, form, toggleAdvanced, toggleSecret } from './providers.ts'
 import type { ProviderRow } from './providers.ts'
+import { initKeptVoices, renderKeptVoices } from './kept-voices.ts'
 import { renderProviderLabels, saveSoon } from './save.ts'
 import { initSummaryWriting, loadSummaryWriting } from './summary-writing.ts'
 import { initTestConnection, showTestResult, testGroup } from './test-connection.ts'
@@ -18,6 +19,8 @@ import { initLocalModels, loadLocalModels, renderTranscriptionList, selectTransc
 type FieldEvent = Event & { target: HTMLInputElement }
 
 function showSettingsPage(page: string) {
+  // Naming a participant or processing a meeting changes what is kept, away from this page.
+  if (page === 'recording') renderKeptVoices()
   for (const section of form.querySelectorAll<HTMLElement>('section[data-page]')) section.hidden = section.dataset.page !== page
   for (const item of document.querySelectorAll<HTMLElement>('.subnav-item')) {
     const current = item.dataset.page === page
@@ -83,6 +86,17 @@ export function initSettings() {
   $('#user-name').oninput = saveSoon
   // The main process saves the name cleaned; leaving the field shows what was actually kept.
   $('#user-name').onchange = () => showUserName($<HTMLInputElement>('#user-name').value)
+  $('#tell-participants-apart').onchange = () => {
+    showWhetherVoicesCanBeRecognized()
+    saveSoon()
+  }
+  $('#recognize-voices').onchange = saveSoon
+  initKeptVoices()
+}
+
+// A voice is recognized among the ones told apart, so without that there is nothing to recognize.
+function showWhetherVoicesCanBeRecognized() {
+  $<HTMLInputElement>('#recognize-voices').disabled = !$<HTMLInputElement>('#tell-participants-apart').checked
 }
 
 function showUserName(name: string | undefined) {
@@ -94,6 +108,10 @@ export async function loadSettings() {
   await loadLocalModels()
   state.settingsSummaryLanguage = settings.summaryLanguage
   showUserName(settings.userName)
+  $<HTMLInputElement>('#tell-participants-apart').checked = settings.tellParticipantsApart !== false
+  $<HTMLInputElement>('#recognize-voices').checked = settings.recognizeVoices === true
+  showWhetherVoicesCanBeRecognized()
+  renderKeptVoices()
   state.settingsSummaryStyle = settings.summaryStyle
   loadSummaryWriting(settings)
   buildProviderGroups(settings)

@@ -62,6 +62,8 @@ export const DEFAULT_SETTINGS: Settings = {
   llmProfiles: {},
   summaryLanguage: '',
   userName: '',
+  tellParticipantsApart: true,
+  recognizeVoices: false,
   summaryStyle: DEFAULT_SUMMARY_STYLE,
   summaryInstructions: '',
   vocabulary: '',
@@ -87,5 +89,8 @@ export function withSettingsDefaults(saved: SavedSettings): Settings {
   const summaryStyle = isSummaryStyle(saved.summaryStyle) ? saved.summaryStyle : DEFAULT_SUMMARY_STYLE
   const summaryInstructions = savedText(saved.summaryInstructions, MAX_SUMMARY_INSTRUCTIONS_CHARS)
   const vocabulary = savedText(saved.vocabulary, MAX_VOCABULARY_TEXT_CHARS)
-  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName, summaryStyle, summaryInstructions, vocabulary }
+  // Settings from before the choice existed have it on, as a new install does.
+  const tellParticipantsApart = saved.tellParticipantsApart !== false
+  const recognizeVoices = saved.recognizeVoices === true
+  return { ...saved, transcriptionProfiles, llm, llmFallbacks, llmProfiles, summaryLanguage, userName, tellParticipantsApart, recognizeVoices, summaryStyle, summaryInstructions, vocabulary }
 }
