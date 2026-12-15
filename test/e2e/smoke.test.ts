@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -229,6 +230,24 @@ test('fills every settings page with what the main process answers', async () =>
   assert.notEqual(await page.locator('#cli-skill-result').textContent(), '')
   assert.notEqual(await page.locator('#update-result').textContent(), '')
   assert.equal(await page.locator('#save-state').isHidden(), true)
+})
+
+test('shows settings for an AI app that start a server reading the meetings over the Model Context Protocol', async () => {
+  const { command, args, env } = JSON.parse((await page.locator('#mcp-config').textContent()) ?? '{}').mcpServers['free-ai-notes']
+  const requests = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_meetings', arguments: {} } },
+  ]
+
+  const written = execFileSync(command, args, { env: { ...process.env, ...env }, input: requests.map((request) => `${JSON.stringify(request)}\n`).join(''), encoding: 'utf8' })
+
+  const [started, listed] = written
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.equal(started.result.serverInfo.name, 'free-ai-notes')
+  assert.equal(listed.result.isError, false)
+  assert.ok(JSON.parse(listed.result.content[0].text).some((meeting: { id: string }) => meeting.id === MEETING_ID))
 })
 
 test('offers to copy the diagnostics and to open the logs folder on the About page', async () => {

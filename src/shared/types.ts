@@ -166,6 +166,8 @@ export interface CliStatus {
   command: CliPartStatus
   skill: CliPartStatus
   wslCommand: string | null
+  /** The settings an AI app needs to reach the meetings over the Model Context Protocol. Null in the portable app. */
+  mcpConfig: string | null
 }
 
 export interface UpdateSummary {
