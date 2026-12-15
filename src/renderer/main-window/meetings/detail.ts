@@ -16,7 +16,7 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
   const meeting = state.meetings.find((m) => m.id === id)
   if (!meeting) return
   state.selectedId = id
-  const { summary, transcript, speakers, audioUrl, done, summaryLanguage, summaryStyle, questions } = await api.readMeeting(id)
+  const { summary, transcript, speakers, audioUrl, done, summaryLanguage, summaryStyle, questions, moments } = await api.readMeeting(id)
   shown.summaryText = summary
   shown.transcriptText = transcript
   shown.speakers = speakers
@@ -24,6 +24,7 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
   shown.summaryLanguage = summaryLanguage
   shown.summaryStyle = summaryStyle
   shown.questions = questions
+  shown.moments = moments
   shown.hasAudio = Boolean(audioUrl)
   $('#meeting').hidden = false
   $('#title').textContent = titleOf(meeting)

@@ -105,6 +105,15 @@ export function parseTranscript(text = '', speakers?: SpeakerNames): TranscriptL
     })
 }
 
+/** A time of the recording as the transcript writes it: `mm:ss`, or `h:mm:ss` from the first hour on. */
+export function formatTime(seconds: number) {
+  const s = Math.floor(seconds)
+  const hh = Math.floor(s / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
 const TIME_MARK = /^(?:(\d+):)?(\d{1,3}):([0-5]\d)$/
 const TIME_MARK_IN_TEXT = /\[((?:\d+:)?\d{1,3}:[0-5]\d)\]/g
 

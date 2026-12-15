@@ -17,6 +17,7 @@ export const FILES = {
   summaryLanguage: 'idioma-do-resumo.txt',
   summaryStyle: 'tipo-de-reuniao.txt',
   questions: 'perguntas.json',
+  moments: 'momentos.json',
 }
 
 export function readIfExists(filePath: string) {

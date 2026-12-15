@@ -6,6 +6,7 @@ import { t } from '../../shared/i18n.ts'
 import { toggleTask } from '../../shared/notes.ts'
 import { isMeetingSummaryStyle } from '../../shared/summary-writing.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
+import { readMoments, removeMoment } from '../meetings/meeting-moments.ts'
 import { readQuestions } from '../meetings/meeting-questions.ts'
 import { renameMeetingSpeaker } from '../meetings/meeting-speakers.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
@@ -105,6 +106,7 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
       summaryStyle: readIfExists(path.join(meetingDir(id), FILES.summaryStyle))?.trim() ?? '',
       questions: readQuestions(meetingDir(id)),
+      moments: readMoments(meetingDir(id)),
     }
   })
 
@@ -158,6 +160,11 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
       const voiceprint = isParticipant(speaker) && voiceMemory.ofMeeting(id)[speaker]
       if (personNamed && voiceprint && (await loadSettings()).recognizeVoices) voiceMemory.remember(personNamed, voiceprint)
     }),
+  )
+
+  ipcMain.handle(
+    'meeting:remove-moment',
+    thenBackUp((_event: IpcMainInvokeEvent, id: string, index: number) => removeMoment(meetingDir(id), index)),
   )
 
   ipcMain.handle('meeting:delete', async (_event, id: string) => {

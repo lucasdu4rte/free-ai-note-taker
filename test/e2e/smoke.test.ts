@@ -633,6 +633,107 @@ test('records next to the audio which source was heard when: the microphone firs
   }
 })
 
+const SECONDS_BEFORE_MARKING = 1.5
+const SECONDS_TO_KEEP_A_RECORDING = 3.5
+
+test('marks moments from the recording bar while recording, one of them with a note', { skip: process.platform === 'linux' && 'no system audio capture' }, async (context) => {
+  const recordingHome = homeWithOneMeeting()
+  const recorder = await launch(recordingHome)
+  const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+  try {
+    const window = await mainWindow(recorder)
+    const errors: string[] = []
+    collectErrors(window, errors)
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    if (!(await window.evaluate(AUDIO_CLOCK_RUNS))) return context.skip('this machine has no audio clock to record with')
+    await recorder.evaluate(({ systemPreferences }) => {
+      systemPreferences.askForMediaAccess = async () => true
+    })
+    await window.evaluate(SOURCES_HEARD_IN_TURN)
+    const bar = recorder.windows().find((each) => each.url().includes('overlay.html'))
+    assert.ok(bar)
+    collectErrors(bar, errors)
+
+    await window.locator('#record').click()
+    await window.locator('#record.on').waitFor()
+    await wait(SECONDS_BEFORE_MARKING)
+    await bar.locator('#moment').click()
+    await bar.locator('#moment-note').waitFor()
+    assert.equal(await bar.locator('#chip-llm').isVisible(), false)
+    await bar.locator('#moment-note').pressSequentially('  decisão do   orçamento ')
+    await bar.locator('#moment-note').press('Enter')
+    await bar.locator('#moment-form').waitFor({ state: 'hidden' })
+    await bar.locator('#chip-llm').waitFor()
+
+    await bar.locator('#moment').click()
+    await bar.locator('#moment-note').waitFor()
+    await bar.locator('#moment-note').press('Escape')
+    await bar.locator('#moment-form').waitFor({ state: 'hidden' })
+    await wait(SECONDS_TO_KEEP_A_RECORDING - SECONDS_BEFORE_MARKING)
+    // Stopping from the button would go on to transcribe, and that downloads the speech models.
+    const id = (await window.evaluate('window.api.stopRecording()')) as string
+
+    const moments = JSON.parse(fs.readFileSync(path.join(meetingDirIn(recordingHome, id), 'momentos.json'), 'utf8')) as { seconds: number; note: string }[]
+    assert.deepEqual(
+      moments.map((moment) => moment.note),
+      ['decisão do orçamento', ''],
+    )
+    assert.ok(
+      moments.every((moment) => moment.seconds >= 1 && moment.seconds <= SECONDS_TO_KEEP_A_RECORDING),
+      JSON.stringify(moments),
+    )
+    assert.deepEqual(errors, [])
+  } finally {
+    await recorder.close()
+    fs.rmSync(recordingHome, { recursive: true, force: true })
+  }
+})
+
+function homeWithMoments() {
+  const folder = homeWithOneMeeting()
+  const dir = meetingDirIn(folder, MEETING_ID)
+  fs.writeFileSync(path.join(dir, 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 60)))
+  fs.writeFileSync(
+    path.join(dir, 'momentos.json'),
+    JSON.stringify([
+      { seconds: 5, note: '' },
+      { seconds: 40, note: 'orçamento fechado' },
+    ]),
+  )
+  return folder
+}
+
+test('shows each marked moment after the line it was marked in, plays it from a little before and removes it', async () => {
+  const home = homeWithMoments()
+  const savedMoments = () => path.join(meetingDirIn(home, MEETING_ID), 'momentos.json')
+  await launchedIn(home, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    const rows = () =>
+      window.evaluate("[...document.querySelectorAll('#panel-transcript .card > *')].map((row) => row.className + ': ' + row.querySelector('.moment-note, span:last-of-type').textContent)") as Promise<
+        string[]
+      >
+    window.on('dialog', (asked) => asked.accept())
+    await window.locator('#tab-transcript').click()
+    await window.locator('#panel-transcript .moment').first().waitFor()
+    assert.deepEqual(await rows(), ['line: Vamos começar pelo orçamento.', `moment: ${text['moment.label']}`, 'line: O orçamento foi aprovado.', 'moment: orçamento fechado'])
+
+    await window.getByRole('button', { name: text['moment.playFrom'].replace('{time}', '00:40') }).click()
+    await window.locator('#panel-transcript .line.playing').getByText('O orçamento foi aprovado.').waitFor()
+    const [playingAt, paused] = (await window.evaluate("[document.querySelector('#player').currentTime, document.querySelector('#player').paused]")) as [number, boolean]
+    assert.ok(playingAt >= 25 && playingAt < 40 && !paused, `at ${playingAt}, paused ${paused}`)
+    await window.evaluate("document.querySelector('#player').pause()")
+
+    await window.getByRole('button', { name: text['moment.remove'].replace('{time}', '00:05') }).click()
+    await window.locator('#panel-transcript .moment').nth(1).waitFor({ state: 'detached' })
+    assert.deepEqual(JSON.parse(fs.readFileSync(savedMoments(), 'utf8')), [{ seconds: 40, note: 'orçamento fechado' }])
+
+    await window.getByRole('button', { name: text['moment.remove'].replace('{time}', '00:40') }).click()
+    await window.locator('#panel-transcript .moment').waitFor({ state: 'detached' })
+    assert.equal(fs.existsSync(savedMoments()), false)
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
 const AUDIO_FIXTURES = path.join(ROOT, 'test', 'fixtures', 'audio')
 const MARCH_1_AT_9 = new Date(2026, 2, 1, 9, 0, 0)
 const BEEP_LEVEL = 0.1 * 0x7fff

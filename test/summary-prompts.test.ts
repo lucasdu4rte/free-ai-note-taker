@@ -276,6 +276,26 @@ test("a meeting is processed with the user's vocabulary, instructions and the st
   server.close()
 })
 
+test('the summary is asked to cover the moments marked while recording, and the review is not', async () => {
+  const systems: string[] = []
+  const server = await fakeApi(async (req, res) => {
+    const { messages } = JSON.parse(Buffer.from(await readBody(req), 'latin1').toString('utf8')) as { messages: { content: string }[] }
+    systems.push(messages[0].content)
+    res.end(JSON.stringify({ choices: [{ message: { content: messages[0].content.includes('atas de reunião') ? '## Resumo\nCurta.' : messages[1].content } }] }))
+  })
+  const dir = tmp()
+  fs.writeFileSync(path.join(dir, FILES.rawTranscript), '[00:01] bom dia pessoal\n[01:28] fechamos o orçamento em dez mil')
+  fs.writeFileSync(path.join(dir, FILES.moments), JSON.stringify([{ seconds: 90, note: 'orçamento fechado' }]))
+  const provider = { provider: 'custom', baseURL: server.url, apiKey: '', model: 'm' }
+
+  await processMeeting(dir, { transcription: provider, llm: provider, llmFallbacks: [] } as unknown as Settings, MODELS_DIR, () => {}, 'clean')
+
+  assert.equal(systems.length, 2)
+  assert.doesNotMatch(systems[0], /orçamento fechado/)
+  assert.match(systems[1], /marcou estes momentos[^\n]*\[01:30\] "orçamento fechado"/)
+  server.close()
+})
+
 test('a transcription service gets no hint when there is no vocabulary', async () => {
   const bodies: string[] = []
   const server = await fakeApi(async (req, res) => {

@@ -13,14 +13,15 @@ import { recognize } from './known-voices.ts'
 import { voiceprints } from './voiceprints.ts'
 import type { KnownVoice, MeetingVoiceprints } from './known-voices.ts'
 import type { ToldApart, VoiceTurn } from './participants.ts'
-import { cleanTranscript, completeWithFallback, speakersInstruction, summarize, withTestLimits } from './llm.ts'
+import { cleanTranscript, completeWithFallback, momentsInstruction, speakersInstruction, summarize, withTestLimits } from './llm.ts'
 import { processingGuidance, withGuidance } from './summary-prompts.ts'
 import { encodeWav, repairWavHeader } from './wav.ts'
-import { STEPS } from '../../shared/notes.ts'
+import { STEPS, formatTime } from '../../shared/notes.ts'
 import { getLocale, isContentLanguage, t } from '../../shared/i18n.ts'
 import { decodeActivityTrack } from '../../shared/activity-track.ts'
 import { parseSpeakerNames, participantName, speakerNames, withSpeaker } from '../../shared/speakers.ts'
 import { FILES, readIfExists } from '../meetings/meeting-files.ts'
+import { readMoments } from '../meetings/meeting-moments.ts'
 import type { ActivityTrack } from '../../shared/activity-track.ts'
 import type { Speaker, SpeakerNames } from '../../shared/speakers.ts'
 import type { Settings, Step, TranscriptionConfig } from '../../shared/types.ts'
@@ -58,6 +59,7 @@ export interface MeetingVoices {
 export type TranscribeAudio = (audioPath: string, config: MeetingTranscriptionConfig, modelsDir: string, onStatus: OnStatus, signal?: AbortSignal) => Promise<Transcription>
 
 export { FILES, MEETING_ID, readIfExists } from '../meetings/meeting-files.ts'
+export { formatTime } from '../../shared/notes.ts'
 
 // A meeting's own choice: a language code, 'auto' for the language spoken, or '' to follow the settings.
 export const isMeetingSummaryLanguage = (choice: unknown): choice is string => choice === '' || choice === 'auto' || isContentLanguage(choice)
@@ -136,7 +138,10 @@ export async function processMeeting(
       const rawTranscript = read('transcribe')
       return cleanTranscript(rawTranscript, withGuidance(complete, guidance.vocabulary), report, reviewedBlocks(file(FILES.cleanProgress), rawTranscript), savedSpeakers())
     },
-    summarize: (report) => summarize(read('clean'), complete, report, summaryLanguage, { ...guidance.summary, transcriptGuidance: speakersInstruction(savedSpeakers()) }),
+    summarize: (report) => {
+      const transcriptGuidance = `${speakersInstruction(savedSpeakers())}${momentsInstruction(readMoments(dir))}`
+      return summarize(read('clean'), complete, report, summaryLanguage, { ...guidance.summary, transcriptGuidance })
+    },
   }
   for (const step of STEPS.slice(STEPS.indexOf(from))) {
     signal?.throwIfAborted()
@@ -265,12 +270,4 @@ function writtenTranscript(lines: TranscribedLine[], saidBy: (Speaker | undefine
 /** The transcript as it is saved: a `[mm:ss] text` line per stretch of speech, starting with who said it when `activity` can tell. */
 export function transcriptText(lines: TranscribedLine[], activity?: ActivityTrack, speakers?: SpeakerNames) {
   return writtenTranscript(lines, labelSpeakers(lines.map(spansOfLine), speakers && activity), speakers)
-}
-
-export function formatTime(seconds: number) {
-  const s = Math.floor(seconds)
-  const hh = Math.floor(s / 3600)
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
-  const ss = String(s % 60).padStart(2, '0')
-  return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`
 }
