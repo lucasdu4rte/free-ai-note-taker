@@ -2,8 +2,9 @@ import { $, api } from '../dom.ts'
 import { showView } from '../navigation.ts'
 import { state } from '../state.ts'
 import { initMeetingAsk } from './ask.ts'
+import { compressMeetings, initAudioConversion } from './audio-conversion.ts'
 import { initMeetingContent } from './content.ts'
-import { initMeetingDetail, showMeeting, toggleLock } from './detail.ts'
+import { initMeetingDetail, reloadAudio, showMeeting, toggleLock } from './detail.ts'
 import { initMeetingList, refreshList } from './list.ts'
 import { initProcessing, processMeeting, resumeInterruptedMeetings } from './processing.ts'
 import { initMoments } from './moments.ts'
@@ -22,6 +23,7 @@ async function showMeetingWhereItWas(id: string) {
 export function initMeetings() {
   initMeetingList({ openMeeting: showMeeting })
   initProcessing({ reopenMeeting: showMeeting })
+  initAudioConversion({ onCompressed: reloadAudio })
   initMeetingContent()
   initMeetingSummaryLanguage()
   initMeetingSummaryStyle()
@@ -47,6 +49,7 @@ export async function loadMeetings() {
   await refreshList()
   if (state.meetings.length) await showMeeting(state.meetings[0].id)
   await resumeInterruptedMeetings()
+  compressMeetings()
 }
 
 export async function processRecordedMeeting(id: string) {

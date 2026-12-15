@@ -11,6 +11,7 @@ import type {
   BackupStatus,
   CliPart,
   CliStatus,
+  CompressionOutcome,
   KeptVoices,
   MarkedMoment,
   DownloadProgress,
@@ -70,6 +71,24 @@ export interface AudioImportApi {
   /** Answers the id of the new meeting. */
   finish: () => Promise<string>
   cancel: () => Promise<void>
+}
+
+/** The audio of the meetings, kept compressed. The window encodes and decodes; the files stay with the main process. */
+export interface AudioConversionApi {
+  /** Starts with the next meeting worth compressing and answers its id, or null when none is or the computer is busy. */
+  nextToCompress: () => Promise<string | null>
+  /** 16-bit samples, or null when the recording ended. */
+  readSound: () => Promise<Uint8Array | null>
+  writePackets: (packets: Uint8Array[]) => Promise<void>
+  /** The compressed file back, to check it. null when the whole file was handed out. */
+  nextCompressedPart: () => Promise<AudioPiecePart | null>
+  /** Only 'checked' puts the compressed file in the place of the recording. */
+  finishCompression: (outcome: CompressionOutcome) => Promise<void>
+  onExpansionWanted: Listen<[id: string]>
+  nextPartToExpand: (id: string) => Promise<AudioPiecePart | null>
+  writeExpanded: (id: string, samples: Float32Array) => Promise<void>
+  finishExpansion: (id: string) => Promise<void>
+  expansionFailed: (id: string, reason: string) => void
 }
 
 export interface OverlayApi {
@@ -178,6 +197,7 @@ export interface Api {
   onShowSettings: Listen<[]>
   importMeetings: () => Promise<ImportResult | null>
   audioImport: AudioImportApi
+  audioConversion: AudioConversionApi
   backup: BackupApi
   overlay: OverlayApi
 }

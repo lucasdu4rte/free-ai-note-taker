@@ -1,4 +1,5 @@
 import { app, globalShortcut, net } from 'electron'
+import { registerAudioConversionIpc } from './app/audio-conversion-ipc.ts'
 import { registerAudioImportIpc } from './app/audio-import.ts'
 import { registerBackupIpc, rememberDeletedMeeting, requestBackup, saveBackupManifest, startBackup } from './app/backup-ipc.ts'
 import { registerAskIpc } from './app/ask-ipc.ts'
@@ -31,6 +32,7 @@ registerMeetingIpc({ loadSettings: settings.loadSettings, requestBackup, remembe
 registerAskIpc({ loadSettings: settings.loadSettings, requestBackup })
 registerBackupIpc()
 registerAudioImportIpc({ requestBackup })
+registerAudioConversionIpc({ meetingsInUse, requestBackup })
 registerSettingsIpc(settings)
 registerOverlayIpc()
 registerUpdateIpc()

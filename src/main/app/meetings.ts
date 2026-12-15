@@ -5,11 +5,13 @@ import { pathToFileURL } from 'node:url'
 import { t } from '../../shared/i18n.ts'
 import { toggleTask } from '../../shared/notes.ts'
 import { isMeetingSummaryStyle } from '../../shared/summary-writing.ts'
+import { meetingAudio } from '../meetings/meeting-audio.ts'
 import { createMeetingLibrary, readMeetingText } from '../meetings/meeting-library.ts'
 import { readMoments, removeMoment } from '../meetings/meeting-moments.ts'
 import { readQuestions } from '../meetings/meeting-questions.ts'
 import { renameMeetingSpeaker } from '../meetings/meeting-speakers.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
+import { compressingId, restoreWav, stopCompressing } from './audio-conversion-ipc.ts'
 import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
 import { meetingDir, modelsDir, notesDir } from './paths.ts'
@@ -27,7 +29,7 @@ const MAX_TITLE_LENGTH = 120
 
 const processing = new Map<string, AbortController>()
 
-export const meetingsInUse = () => new Set([recordingId(), ...processing.keys()].filter(Boolean) as string[])
+export const meetingsInUse = () => new Set([recordingId(), compressingId(), ...processing.keys()].filter(Boolean) as string[])
 
 interface MeetingDependencies {
   loadSettings: () => Promise<Settings>
@@ -59,6 +61,10 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
         const settings = await loadSettings()
         steps.started(settings)
         const voices = { known: settings.recognizeVoices ? voiceMemory.known() : undefined, keep: (prints: MeetingVoiceprints | undefined) => voiceMemory.keepOfMeeting(id, prints) }
+        if (from === 'transcribe') {
+          stopCompressing(id)
+          await restoreWav(id, event.sender, controller.signal)
+        }
         await processMeeting(meetingDir(id), settings, modelsDir(), steps.watching(report), from, transcribeInWorker, controller.signal, voices)
       })
       steps.finished()
@@ -98,10 +104,10 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
   })
 
   ipcMain.handle('meeting:read', (_event, id: string) => {
-    const audio = path.join(meetingDir(id), FILES.audio)
+    const audio = meetingAudio(meetingDir(id))
     return {
       ...readMeetingText(meetingDir(id)),
-      audioUrl: fs.existsSync(audio) ? pathToFileURL(audio).href : undefined,
+      audioUrl: audio && pathToFileURL(audio).href,
       done: completedSteps(meetingDir(id)),
       summaryLanguage: readIfExists(path.join(meetingDir(id), FILES.summaryLanguage))?.trim() ?? '',
       summaryStyle: readIfExists(path.join(meetingDir(id), FILES.summaryStyle))?.trim() ?? '',
@@ -170,6 +176,7 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
   ipcMain.handle('meeting:delete', async (_event, id: string) => {
     if (id === recordingId()) throw new Error(t('error.stopBeforeDeleting'))
     if (fs.existsSync(path.join(meetingDir(id), FILES.lock))) throw new Error(t('error.meetingLocked'))
+    stopCompressing(id)
     await shell.trashItem(meetingDir(id))
     voiceMemory.keepOfMeeting(id, undefined)
     rememberDeletedMeeting(id)

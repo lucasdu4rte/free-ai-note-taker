@@ -8,7 +8,9 @@ Grava reuniões do Teams (ou Meet, Zoom, qualquer áudio do PC), transcreve e ge
 2. Ao parar, o app separa os trechos de fala (Silero VAD) e transcreve.
 3. Uma IA revisa o texto (pontuação, palavras erradas, vícios de linguagem) e escreve a ata: resumo, decisões, próximos passos com responsáveis e tópicos.
 
-Cada reunião vira uma pasta em `Documentos\Free AI Note Taker\<data hora>\` com `audio.wav`, `transcricao-bruta.md`, `transcricao.md` e `resumo.md` (e `titulo.txt`, se você renomear a reunião clicando no título). A reunião mostra o andamento de cada etapa (transcrição, revisão do texto e resumo). Se uma falhar (cota do plano grátis da IA, por exemplo), o erro aparece nela e **Tentar de novo** refaz só essa etapa e as seguintes, reaproveitando o que já ficou pronto. Se o app fechar no meio, ele continua de onde parou na próxima abertura e avisa quando o resumo fica pronto.
+Cada reunião vira uma pasta em `Documentos\Free AI Note Taker\<data hora>\` com o áudio, `transcricao-bruta.md`, `transcricao.md` e `resumo.md` (e `titulo.txt`, se você renomear a reunião clicando no título). A reunião mostra o andamento de cada etapa (transcrição, revisão do texto e resumo). Se uma falhar (cota do plano grátis da IA, por exemplo), o erro aparece nela e **Tentar de novo** refaz só essa etapa e as seguintes, reaproveitando o que já ficou pronto. Se o app fechar no meio, ele continua de onde parou na próxima abertura e avisa quando o resumo fica pronto.
+
+**O áudio ocupa pouco espaço:** a gravação é feita em `audio.wav` (~115 MB por hora) e, depois de transcrita, vira `audio.opus` (~11 MB por hora). O WAV só é apagado depois que o app abre o arquivo novo e confere a duração e o som. As reuniões antigas também são comprimidas, uma por vez, quando o app está aberto e sem gravar nem processar nada. O `.opus` toca no app, no navegador e no VLC.
 
 **Durante a gravação** o computador não entra em repouso, e o app avisa se o disco estiver acabando, se ficar muito tempo em silêncio ou se a gravação passar de 4 horas.
 

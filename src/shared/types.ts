@@ -276,6 +276,9 @@ export interface AudioPiecePart {
   progress: number
 }
 
+/** How compressing a meeting ended: its copy was decoded and sounds like the recording, it waits for another time, or it did not work. */
+export type CompressionOutcome = 'checked' | 'postponed' | 'failed'
+
 /** Why the main process asked the window to stop the recording. */
 /** A moment just marked in the recording under way: its place among the meeting's moments and where it is, in seconds. */
 export interface MarkedMoment {

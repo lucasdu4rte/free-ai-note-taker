@@ -759,6 +759,56 @@ test('shows each marked moment after the line it was marked in, plays it from a 
   })
 })
 
+const COMPRESSED_ID = '2026-01-20 10-00-00'
+const UNTRANSCRIBED_ID = '2026-01-21 10-00-00'
+const BEEPS = 75
+
+function beepingWav() {
+  const samples = new Float32Array(BEEPS * SAMPLE_RATE)
+  for (let at = 0; at < samples.length; at++) if (at % SAMPLE_RATE < SAMPLE_RATE / 10) samples[at] = 0.5 * Math.sin((2 * Math.PI * 440 * at) / SAMPLE_RATE)
+  return encodeWav(samples)
+}
+
+function homeWithAudioToCompress() {
+  const folder = homeWithOneMeeting()
+  seedTranscribedMeeting(folder, COMPRESSED_ID)
+  fs.writeFileSync(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav'), beepingWav())
+  fs.mkdirSync(meetingDirIn(folder, UNTRANSCRIBED_ID))
+  fs.writeFileSync(path.join(meetingDirIn(folder, UNTRANSCRIBED_ID), 'audio.wav'), beepingWav())
+  // Transcribing stops at this file, after the WAV is back and without downloading any model.
+  fs.mkdirSync(path.join(folder, 'userData', 'models'), { recursive: true })
+  fs.writeFileSync(path.join(folder, 'userData', 'models', 'silero_vad.onnx'), 'not a model')
+  fs.writeFileSync(
+    path.join(folder, 'userData', 'settings.json'),
+    JSON.stringify({ transcription: { provider: 'custom', baseURL: 'http://127.0.0.1:9', model: 'fake', apiKey: 'k' }, llm: { provider: 'ollama' } }),
+  )
+  return folder
+}
+
+test('compresses the audio of a transcribed meeting, which still plays from its time marks and can be transcribed again', async () => {
+  const folder = homeWithAudioToCompress()
+  const has = (id: string, name: string) => fs.existsSync(path.join(meetingDirIn(folder, id), name))
+  await launchedIn(folder, async (window, startupErrors) => {
+    await waitUntil(() => has(COMPRESSED_ID, 'audio.opus') && !has(COMPRESSED_ID, 'audio.wav'), 'the meeting to be compressed')
+    assert.deepEqual([has(UNTRANSCRIBED_ID, 'audio.wav'), has(UNTRANSCRIBED_ID, 'audio.opus')], [true, false])
+    assert.ok(fs.statSync(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.opus')).size < beepingWav().length / 5)
+
+    await window.evaluate("document.querySelector('#meetings .row:nth-child(2)').click()")
+    await window.locator('#tab-transcript').click()
+    await window.locator('#panel-transcript .time-mark[aria-label*="00:12"]').click()
+    await window.locator('#panel-transcript .line.playing').getByText('O orçamento foi aprovado.').waitFor()
+    const [at, duration] = (await window.evaluate("[document.querySelector('#player').currentTime, document.querySelector('#player').duration]")) as [number, number]
+    assert.ok(at >= 12 && at < 20, `plays from 12 s, not from ${at}`)
+    assert.ok(Math.abs(duration - BEEPS) < 0.1, `plays for ${duration} s`)
+    await window.evaluate("document.querySelector('#player').pause()")
+    assert.deepEqual(startupErrors, [])
+
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(COMPRESSED_ID)}, 'transcribe').catch(() => {})`)
+    assertBeepsKeepTheirPace(meetingSamples(folder, COMPRESSED_ID), 'the WAV brought back')
+    assert.equal(has(COMPRESSED_ID, 'audio.opus'), true)
+  })
+})
+
 const AUDIO_FIXTURES = path.join(ROOT, 'test', 'fixtures', 'audio')
 const MARCH_1_AT_9 = new Date(2026, 2, 1, 9, 0, 0)
 const BEEP_LEVEL = 0.1 * 0x7fff

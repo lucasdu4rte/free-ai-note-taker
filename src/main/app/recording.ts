@@ -5,10 +5,9 @@ import { activityHeader, isActivityChunk } from '../../shared/activity-track.ts'
 import { LLM_PRESETS, providerLabel } from '../../shared/presets.ts'
 import { freeMeetingId } from '../import/import-naming.ts'
 import { FILES } from '../meetings/meeting-files.ts'
-import { audioSeconds } from '../meetings/meeting-library.ts'
 import { addMoment, noteMoment } from '../meetings/meeting-moments.ts'
 import { clearProcessingMark, markProcessing } from '../meetings/processing-mark.ts'
-import { SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader } from '../processing/wav.ts'
+import { SAMPLE_RATE, floatToInt16, repairWavHeader, wavHeader, wavSeconds } from '../processing/wav.ts'
 import { log } from './log.ts'
 import { hideOverlay, isOverlayCollapsed, overlayWindow, showOverlay } from './overlay.ts'
 import { meetingDir } from './paths.ts'
@@ -158,9 +157,9 @@ export function registerRecordingIpc({ loadSettings, onRecordingChanged }: Recor
     const audio = path.join(meetingDir(id), FILES.audio)
     repairWavHeader(audio)
     hideOverlay()
-    log.info(`recording ${id} stopped duration=${audioSeconds(audio).toFixed(1)}s`)
+    log.info(`recording ${id} stopped duration=${wavSeconds(audio).toFixed(1)}s`)
     // A press-and-release of the shortcut leaves an empty meeting nobody wants in the list.
-    if (audioSeconds(audio) >= MIN_RECORDING_SECONDS) return id
+    if (wavSeconds(audio) >= MIN_RECORDING_SECONDS) return id
     log.info(`recording ${id} discarded: shorter than ${MIN_RECORDING_SECONDS}s`)
     fs.rmSync(meetingDir(id), { recursive: true, force: true })
     return null

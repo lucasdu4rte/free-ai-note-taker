@@ -6,6 +6,7 @@ import { renderMeetingAsk } from './ask.ts'
 import { renderSummary, renderTab, renderTranscript, showMeetingSpot } from './content.ts'
 import type { MeetingSpot } from './content.ts'
 import { refreshList, renderList } from './list.ts'
+import { keepPlaying } from './playback.ts'
 import { renderSteps } from './processing.ts'
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
@@ -54,6 +55,18 @@ function forgetAudio(player: HTMLAudioElement) {
   if (!player.hasAttribute('src')) return
   player.removeAttribute('src')
   player.load()
+}
+
+/** Goes on playing from the same spot after the file of the open meeting gave its place to another. */
+export async function reloadAudio(id: string) {
+  if (id !== state.selectedId) return
+  const { audioUrl } = await api.readMeeting(id)
+  const player = $<HTMLAudioElement>('#player')
+  if (id !== state.selectedId || player.getAttribute('src') === audioUrl) return
+  const { currentTime, paused } = player
+  renderPlayer(audioUrl)
+  player.currentTime = currentTime
+  if (!paused) keepPlaying()
 }
 
 export async function toggleLock(id: string) {
