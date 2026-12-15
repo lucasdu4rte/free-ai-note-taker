@@ -1,21 +1,14 @@
 import { t } from '../../../shared/i18n.ts'
-import { MAX_QUESTION_CHARS, SUGGESTED_QUESTIONS, answerLines, cleanQuestion } from '../../../shared/meeting-questions.ts'
-import type { AskResult, MeetingQuestion } from '../../../shared/types.ts'
+import { MAX_QUESTION_CHARS, SUGGESTED_QUESTIONS, cleanQuestion } from '../../../shared/meeting-questions.ts'
+import type { AskResult } from '../../../shared/types.ts'
 import { $, api, el } from '../dom.ts'
 import { errorText } from '../format.ts'
-import { showView } from '../navigation.ts'
 import { state } from '../state.ts'
+import { LONG_WAIT_MS, exchangeCard, problemNotice, suggestionsCard, waitingCard, waitingText } from './ask-cards.ts'
+import type { Wait } from './ask-cards.ts'
 import { renderTab, withTimeMarks } from './content.ts'
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
-
-// A service out of quota is retried for about a minute before the question fails; past this, the wait is explained.
-const LONG_WAIT_MS = 12_000
-
-interface Wait {
-  question: string
-  since: number
-}
 
 // Per meeting, so an answer that arrives after another meeting was opened is not shown in the wrong one.
 const waiting = new Map<string, Wait>()
@@ -28,56 +21,20 @@ const sendButton = () => $<HTMLButtonElement>('#ask-send')
 const cancelButton = () => $<HTMLButtonElement>('#ask-cancel')
 const clearButton = () => $<HTMLButtonElement>('#ask-clear')
 
-function answerNodes(answer: string) {
-  const nodes: HTMLElement[] = []
-  let list: HTMLUListElement | undefined
-  for (const { kind, text } of answerLines(answer)) {
-    if (kind === 'text') {
-      list = undefined
-      nodes.push(el('p', {}, ...withTimeMarks(text)))
-      continue
-    }
-    if (!list) {
-      list = el('ul')
-      nodes.push(list)
-    }
-    list.append(el('li', {}, ...withTimeMarks(text)))
-  }
-  return nodes
-}
-
-const exchangeCard = ({ question, answer }: MeetingQuestion) => el('section', { className: 'card' }, el('h2', { textContent: question }), ...answerNodes(answer))
-
-const waitingText = ({ since }: Wait) => t(Date.now() - since >= LONG_WAIT_MS ? 'ask.waitingLong' : 'ask.waiting')
-
-const waitingCard = (wait: Wait) => el('section', { className: 'card' }, el('h2', { textContent: wait.question }), el('p', { className: 'ask-waiting loading', textContent: waitingText(wait) }))
-
-function suggestionsCard() {
-  const suggestions = SUGGESTED_QUESTIONS.map((name) => {
-    const question = t(`ask.suggestion.${name}`)
-    return el('button', { type: 'button', className: 'test-btn', textContent: question, onclick: () => ask(question) })
-  })
-  const group = el('div', { className: 'ask-suggestions', role: 'group', ariaLabel: t('ask.suggestions') }, ...suggestions)
-  return el('section', { className: 'card' }, el('p', { textContent: t('ask.intro') }), group)
-}
-
-function openAiSettings() {
-  showView('settings')
-  $('.subnav-item[data-page=llm]').click()
-}
-
-function problemNotice(text: string) {
-  const openSettings = el('button', { type: 'button', className: 'test-btn', textContent: t('ask.openSettings'), onclick: openAiSettings })
-  return el('div', { className: 'notice ask-problem', role: 'alert' }, el('span', { textContent: text }), openSettings)
-}
+const meetingSuggestions = () =>
+  suggestionsCard(
+    t('ask.intro'),
+    SUGGESTED_QUESTIONS.map((name) => t(`ask.suggestion.${name}`)),
+    ask,
+  )
 
 function logContent(id: string) {
   if (!shown.transcriptText?.trim()) return [el('p', { className: 'muted', textContent: t('ask.noTranscript') })]
   const wait = waiting.get(id)
   const problem = problems.get(id)
-  const cards = shown.questions.map(exchangeCard)
-  if (!cards.length && !wait) cards.push(suggestionsCard())
-  if (wait) cards.push(waitingCard(wait))
+  const cards = shown.questions.map(({ question, answer }) => exchangeCard(question, answer, withTimeMarks))
+  if (!cards.length && !wait) cards.push(meetingSuggestions())
+  if (wait) cards.push(waitingCard(wait, 'ask.waiting'))
   if (problem) cards.push(problemNotice(problem))
   return cards
 }
@@ -106,7 +63,7 @@ const isShown = (id: string) => id === state.selectedId
 function explainLongWait(id: string) {
   const wait = waiting.get(id)
   const shownWait = log().querySelector('.ask-waiting')
-  if (wait && shownWait && isShown(id)) shownWait.textContent = waitingText(wait)
+  if (wait && shownWait && isShown(id)) shownWait.textContent = waitingText(wait, 'ask.waiting')
 }
 
 // Disabling the field or hiding a button drops the focus to the top of the window; whoever was here is kept here.

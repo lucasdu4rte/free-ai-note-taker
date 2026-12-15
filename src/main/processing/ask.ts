@@ -25,7 +25,7 @@ export interface QuestionRequest {
   coverage: TranscriptCoverage
 }
 
-interface Passage {
+export interface Passage {
   mark: string
   text: string
   seconds: number | undefined
@@ -45,7 +45,7 @@ const SENTENCE_BREAK_FROM = 0.6
 const STEM_CHARS = 5
 const PREVIOUS_QUESTION_WEIGHT = 0.5
 const CITED_BEFORE_WEIGHT = 1
-const GAP = '[…]'
+export const GAP = '[…]'
 
 const COVERAGE: Record<TranscriptCoverage, string> = {
   whole: 'A transcrição está inteira.',
@@ -200,15 +200,15 @@ export function transcriptFor(transcript: string, question: string, previous: Me
   return { text: stretchesText(passages, pickPassages(passages, scorePassages(passages, lookup), budget)), coverage: 'stretches' }
 }
 
-const clip = (text: string, maxChars: number) => (text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text)
+export const clip = (text: string, maxChars: number) => (text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text)
 
 // Meeting text and what the user typed cannot open or close a block: their angle brackets become look-alikes.
-const asData = (text: string) => text.replaceAll('<', '‹').replaceAll('>', '›')
+export const asData = (text: string) => text.replaceAll('<', '‹').replaceAll('>', '›')
 
-const block = (name: string, content: string) => (content ? `<${name}>\n${asData(content)}\n</${name}>` : '')
+export const block = (name: string, content: string) => (content ? `<${name}>\n${asData(content)}\n</${name}>` : '')
 
 // The most recent exchanges are the ones a follow-up question refers to, so they are the ones kept when not all fit.
-function earlierExchanges(earlier: MeetingQuestion[]) {
+export function earlierExchanges(earlier: MeetingQuestion[]) {
   const kept: string[] = []
   let length = 0
   for (const { question, answer } of earlier.toReversed()) {

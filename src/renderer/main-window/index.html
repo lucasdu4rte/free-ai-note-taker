@@ -192,6 +192,15 @@
       .ask-suggestions .test-btn { font-weight: 500; }
       .ask-waiting { color: var(--muted); }
       .ask-problem > span { flex-grow: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+      .ask-view { flex-direction: column; }
+      .ask-view .tasks-head { width: 100%; max-width: 800px; }
+      .ask-view .card, .ask-view .ask-form, .ask-view .notice { width: 100%; max-width: 760px; }
+      .card .ask-sources { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: none; margin-top: 10px; font-size: 12px; color: var(--muted); }
+      .source-mark { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; padding: 0 6px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: 12px; line-height: 19px; vertical-align: baseline; }
+      button.source-mark:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+      .source-mark.gone { background: var(--hover); color: var(--muted); }
+      .source-title { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .source-mark time { font-family: 'Cascadia Mono', Consolas, monospace; }
       .ask-form { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
       .ask-form input { flex-grow: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--group); }
 
@@ -382,6 +391,10 @@
           <span data-i18n="nav.tasks">Tarefas</span>
           <span id="tasks-count" class="count"></span>
         </button>
+        <button class="nav" data-view="ask">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-11.800 7L4 20l1.100-4A8 8 0 1 1 20 12Z"></path><path d="M9.800 9.700a2.300 2.300 0 1 1 3.300 2.100c-.700.400-1.100.900-1.100 1.700M12 16.500h.010"></path></svg>
+          <span data-i18n="nav.ask">Perguntar</span>
+        </button>
         <button class="nav" data-view="settings">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"></path></svg>
           <span data-i18n="nav.settings">Configurações</span>
@@ -465,6 +478,23 @@
         </header>
         <p id="tasks-status" class="visually-hidden" role="status"></p>
         <div id="tasks" class="panel"></div>
+      </div>
+
+      <div id="view-ask" class="view ask-view" hidden>
+        <header class="tasks-head">
+          <h1 data-i18n="askAll.title">Perguntar às reuniões</h1>
+          <button type="button" id="ask-all-clear" class="icon-btn" aria-label="Apagar estas perguntas e respostas" title="Apagar estas perguntas e respostas" data-i18n-aria-label="askAll.clear" data-i18n-title="askAll.clear" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"></path></svg>
+          </button>
+        </header>
+        <div class="panel ask">
+          <div id="ask-all-log" class="ask-log" role="log" aria-label="Perguntas e respostas" data-i18n-aria-label="ask.log"></div>
+          <form id="ask-all-form" class="ask-form">
+            <input id="ask-all-input" type="text" autocomplete="off" placeholder="Pergunte algo sobre as suas reuniões" aria-label="Pergunta sobre todas as reuniões" data-i18n-placeholder="askAll.placeholder" data-i18n-aria-label="askAll.label" />
+            <button type="submit" id="ask-all-send" class="test-btn primary-btn" data-i18n="ask.send">Perguntar</button>
+            <button type="button" id="ask-all-cancel" class="test-btn" data-i18n="action.cancel" hidden>Cancelar</button>
+          </form>
+        </div>
       </div>
 
       <div id="view-settings" class="view settings" hidden>

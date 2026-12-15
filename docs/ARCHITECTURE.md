@@ -24,7 +24,7 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
   - `windows.ts`, `overlay.ts`, `tray.ts`: janela principal, barra de gravação e ícone da bandeja.
   - `recording.ts`: grava o áudio que a janela envia em pedaços. `recording-protection.ts`, `recording-watch.ts`, `stay-awake.ts` e `awake-holds.ts` cuidam do que pode estragar uma gravação: disco cheio, silêncio longo, computador dormindo.
   - `meetings.ts`: ler, renomear, proteger, excluir e processar reuniões. `processing-runs.ts` marca o processamento em andamento para retomar depois de um fechamento, `notify.ts` avisa quando termina, `transcribe-in-worker.ts` roda a transcrição local fora do processo principal.
-  - `ask-ipc.ts`: perguntas sobre uma reunião. `audio-import.ts`: importar arquivos de áudio ou vídeo. `meeting-pdf.ts`: exportar em PDF.
+  - `ask-ipc.ts`: perguntas sobre uma reunião e sobre todas as reuniões. `audio-import.ts`: importar arquivos de áudio ou vídeo. `meeting-pdf.ts`: exportar em PDF.
   - `log.ts`, `diagnostics-ipc.ts`: o arquivo de log e o "Copiar diagnóstico".
   - `settings-ipc.ts`, `preferences.ts`, `updates.ts`, `backup-ipc.ts`, `cli-ipc.ts`: o resto dos handlers, por assunto.
 - `processing/` transforma áudio em resumo, sem depender do Electron:
@@ -35,8 +35,8 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
   - `voiceprints.ts`, `known-voices.ts`: medem a voz de cada participante e reconhecem as que o usuário já nomeou.
   - `llm.ts`, `anthropic.ts`: serviços de IA, com reserva e novas tentativas. `review-check.ts` recusa uma revisão que cortou ou inventou texto.
   - `summary-prompts.ts`: o que as escolhas do usuário acrescentam aos prompts (tipo de reunião, nomes e termos, instruções).
-  - `ask.ts`: monta a pergunta sobre uma reunião e confere as marcações de tempo da resposta.
-- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas), `meeting-moments.ts` (os momentos marcados durante a gravação), `meeting-speakers.ts` (mudar o nome de quem falou), `voice-memory.ts` (as vozes nomeadas, guardadas na pasta do app e nunca na de reuniões), `processing-mark.ts` (marca de processamento em andamento).
+  - `ask.ts`: monta a pergunta sobre uma reunião e confere as marcações de tempo da resposta. `ask-library.ts`: escolhe as reuniões mais ligadas a uma pergunta sobre todas as reuniões e confere as citações de reunião e tempo.
+- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas da reunião), `library-questions.ts` (perguntas sobre todas as reuniões, guardadas na pasta do app), `meeting-moments.ts` (os momentos marcados durante a gravação), `meeting-speakers.ts` (mudar o nome de quem falou), `voice-memory.ts` (as vozes nomeadas, guardadas na pasta do app e nunca na de reuniões), `processing-mark.ts` (marca de processamento em andamento).
 - `import/` transforma um arquivo de áudio ou vídeo em reunião: corta o arquivo em pedaços que a janela decodifica (`pieces.ts` e um `*-pieces.ts` por formato) e grava o resultado (`import-session.ts`, `import-naming.ts`).
 - `diagnostics/` é o log sem o Electron: `logger.ts` (arquivo com rodízio), `sanitize.ts` (tira chaves e caminhos pessoais), `processing-log.ts`, `window-errors.ts`, `report.ts`.
 - `backup/` faz o backup no Google Drive: `backup.ts` (o que enviar e restaurar), `backup-service.ts` (quando), `drive.ts` e `google-auth.ts` (a API do Google).
@@ -51,7 +51,7 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
 - `notes.ts`: ler resumo, tarefas, transcrição e marcações de tempo.
 - `presets.ts`, `local-models.ts`: serviços suportados e valores padrão das configurações.
 - `speakers.ts`, `activity-track.ts`: nomes de quem falou e a trilha que registra microfone e som do sistema.
-- `summary-writing.ts`, `meeting-questions.ts`, `search.ts`, `meeting-html.ts`, `pcm.ts`: regras pequenas usadas pela janela e pelo processo principal.
+- `summary-writing.ts`, `meeting-questions.ts`, `library-questions.ts`, `search.ts`, `meeting-html.ts`, `pcm.ts`: regras pequenas usadas pela janela e pelo processo principal.
 
 ## Janelas: `src/renderer/`
 
@@ -59,6 +59,7 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
 - `main-window/recording/`: captura do microfone e do som do sistema, dispositivos, botão Gravar.
 - `main-window/meetings/`: lista, busca, a reunião aberta (resumo, tarefas, transcrição, perguntas, player) e o andamento do processamento.
 - `main-window/tasks/`: as tarefas de todas as reuniões.
+- `main-window/ask/`: a tela Perguntar, para fazer perguntas sobre todas as reuniões.
 - `main-window/import/`: decodifica os pedaços de um arquivo importado e mostra o andamento.
 - `main-window/settings/`: formulário de configurações, serviços de transcrição e de IA, modelos locais, teste de conexão.
 - `main-window/backup/`: backup, restauração e importação de pastas.

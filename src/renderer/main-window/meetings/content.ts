@@ -140,6 +140,15 @@ export function showMeetingSpot(spot: MeetingSpot) {
   bringIntoView(found)
 }
 
+/** Opens the transcript on the line that starts at `seconds`, for whoever comes from an answer that cites that moment. */
+export function showTranscriptMoment(seconds: number) {
+  selectTab('transcript')()
+  const line = [...$('#panel-transcript').querySelectorAll<HTMLElement>('.line')].find((each) => Number(each.dataset.seconds) === seconds)
+  if (!line) return
+  line.classList.add('found')
+  bringIntoView(line)
+}
+
 // Rich editors (Teams, Outlook, Word) take the formatted flavour; plain ones still get the Markdown.
 async function copyShownTab() {
   const { text, html } = COPIED[tab]

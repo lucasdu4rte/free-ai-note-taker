@@ -25,6 +25,7 @@ export const notesDir = () => path.join(app.getPath('documents'), 'Free AI Note 
 export const modelsDir = () => inUserData('models')
 export const settingsFile = () => inUserData('settings.json')
 export const voicesDir = () => inUserData('voices')
+export const libraryQuestionsFile = () => inUserData('questions.json')
 export const shortcutFile = () => inUserData('shortcut.txt')
 export const themeFile = () => inUserData('theme.txt')
 export const uiLanguageFile = () => inUserData('language.txt')

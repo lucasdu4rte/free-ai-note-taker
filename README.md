@@ -22,7 +22,7 @@ Nas configurações dá para adicionar IAs reserva, que assumem o resto da reuni
 - **Marcar momentos:** durante a gravação, o botão da bandeira na barra marca o momento, e dá para escrever uma anotação curta sobre ele (Enter salva, Esc dispensa). Depois, cada marca aparece na transcrição logo abaixo da fala em que foi feita, toca o áudio a partir de 15 segundos antes, e o resumo é orientado a cobrir o que foi dito perto dela.
 - **Tipo de reunião:** o resumo pode ser organizado para reunião geral, 1:1, daily, cliente ou vendas, e entrevista. O padrão fica em Configurações > Revisão e resumo, e cada reunião pode ter o seu.
 - **Nomes e termos:** uma lista de nomes de pessoas, empresas e siglas para a IA escrever certo, e instruções que valem para todo resumo ("liste as decisões primeiro", por exemplo).
-- **Perguntar:** a aba Perguntar responde perguntas sobre a reunião aberta, só com o que foi dito nela, e mostra o momento de cada informação.
+- **Perguntar:** a aba Perguntar responde perguntas sobre a reunião aberta, só com o que foi dito nela, e mostra o momento de cada informação. A tela **Perguntar** na barra lateral faz o mesmo sobre todas as reuniões de uma vez, consultando as mais ligadas à pergunta e citando de qual reunião e de que momento veio cada informação (clicar abre a reunião direto naquele ponto).
 - **Tarefas:** a tela Tarefas junta os próximos passos de todas as reuniões. Marcar uma tarefa ali marca também no resumo.
 - **Busca:** a busca procura no título, no resumo e na transcrição de todas as reuniões, sem depender de acentos, e abre na linha encontrada (`Ctrl+F` ou `Cmd+F`).
 - **Ouvir um trecho:** clicar no tempo de uma linha da transcrição toca o áudio a partir dali.

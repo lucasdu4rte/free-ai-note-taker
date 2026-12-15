@@ -3,6 +3,7 @@
 import type { Speaker } from './speakers.ts'
 import type {
   AskResult,
+  LibraryQuestion,
   AudioFileChoice,
   AudioPiecePart,
   BackupProgress,
@@ -138,6 +139,11 @@ export interface Api {
   askMeeting: (id: string, question: string) => Promise<AskResult>
   cancelAsking: (id: string) => void
   clearMeetingQuestions: (id: string) => Promise<void>
+  /** Asks every meeting at once: the answer comes from the ones closest to the question. */
+  askLibrary: (question: string) => Promise<AskResult<LibraryQuestion>>
+  cancelAskingLibrary: () => void
+  libraryQuestions: () => Promise<LibraryQuestion[]>
+  clearLibraryQuestions: () => Promise<void>
   onMeetingMenuAction: Listen<[id: string, action: MeetingMenuAction]>
   openMeeting: (id: string) => Promise<string>
   /** Answers where the PDF was saved, or null when the user closed the dialog without choosing. */
