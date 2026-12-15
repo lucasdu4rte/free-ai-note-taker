@@ -321,7 +321,13 @@ async function launchedIn(folder: string, check: (window: Page, startupErrors: s
     const window = await mainWindow(launched)
     const startupErrors: string[] = []
     collectErrors(window, startupErrors)
-    // The first load may have reported its errors before anyone listened, so the window starts over.
+    // The first load may have reported its errors before anyone listened, or still log them before the reload commits.
+    const clearBeforeReload = (frame: ReturnType<Page['mainFrame']>) => {
+      if (frame !== window.mainFrame()) return
+      startupErrors.length = 0
+      window.off('framenavigated', clearBeforeReload)
+    }
+    window.on('framenavigated', clearBeforeReload)
     await window.reload()
     await check(window, startupErrors)
   } finally {
