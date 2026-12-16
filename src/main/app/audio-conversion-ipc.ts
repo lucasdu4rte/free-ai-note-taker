@@ -1,15 +1,16 @@
 import { app, ipcMain } from 'electron'
 import fs from 'node:fs'
 import { t } from '../../shared/i18n.ts'
-import { audioSeconds, canCompress, hasSpareWav, lacksWav, removeWav } from '../meetings/meeting-audio.ts'
+import { audioSeconds, canCompress, hasSpareWav, lacksWav, removeWav, wasTranscribed, wavBytes } from '../meetings/meeting-audio.ts'
+import { createAudioToCompress, freedByCompressing, isWorthAsking } from '../meetings/audio-to-compress.ts'
 import { removeAbandonedConversions, startCompression, startExpansion } from '../meetings/audio-conversion.ts'
 import { MEETING_ID, readIfExists } from '../meetings/meeting-files.ts'
 import { log } from './log.ts'
-import { compressAudioFile, meetingDir, notesDir } from './paths.ts'
+import { audioToCompressFile, compressAudioFile, meetingDir, notesDir } from './paths.ts'
 import { isRecording } from './recording.ts'
 import { isAppClosing } from './windows.ts'
 import type { WebContents } from 'electron'
-import type { CompressionOutcome } from '../../shared/types.ts'
+import type { CompressionOutcome, CompressionStatus } from '../../shared/types.ts'
 import type { AudioCompression, AudioExpansion } from '../meetings/audio-conversion.ts'
 
 interface ActiveCompression {
@@ -26,7 +27,7 @@ interface ActiveExpansion {
 
 let compression: ActiveCompression | undefined
 const expansions = new Map<string, ActiveExpansion>()
-// Tried again when the app next opens, instead of over and over while it is open.
+const audioToCompress = createAudioToCompress(audioToCompressFile)
 const failedToCompress = new Set<string>()
 
 export const compressingId = () => compression?.id
@@ -37,6 +38,21 @@ export function stopCompressing(id = compression?.id) {
   if (!compression || compression.id !== id) return
   compression.conversion.discard()
   compression = undefined
+}
+
+/** Called before a transcription, so that closing the app in the middle of it changes nothing. */
+export function compressOnceTranscribed(id: string) {
+  if (compressesAudio() && !wasTranscribed(meetingDir(id))) audioToCompress.add([id])
+}
+
+function giveUpCompressing(id: string) {
+  audioToCompress.remove(id)
+  failedToCompress.add(id)
+}
+
+function stopCompressingAll() {
+  audioToCompress.clear()
+  stopCompressing()
 }
 
 function currentCompression() {
@@ -80,14 +96,33 @@ function removeSpareWavs() {
   for (const id of meetingsHere().filter((id) => hasSpareWav(meetingDir(id)))) removeWav(meetingDir(id))
 }
 
+function compressible() {
+  const allowed = new Set(audioToCompress.ids())
+  const ids = meetingsHere().filter((id) => canCompress(meetingDir(id)))
+  return { inLine: ids.filter((id) => allowed.has(id)), waiting: ids.filter((id) => !allowed.has(id)) }
+}
+
+function compressionStatus(): CompressionStatus {
+  const { inLine, waiting } = compressible()
+  const bytes = waiting.reduce((total, id) => total + wavBytes(meetingDir(id)), 0)
+  const enabled = compressesAudio()
+  return {
+    enabled,
+    inLine: inLine.length,
+    waiting: { meetings: waiting.length, freeable: freedByCompressing(bytes) },
+    failed: waiting.filter((id) => failedToCompress.has(id)).length,
+    offer: enabled && !audioToCompress.wasOfferAnswered() && isWorthAsking(bytes),
+  }
+}
+
 function startNextCompression() {
-  for (const id of meetingsHere().filter((id) => !failedToCompress.has(id) && canCompress(meetingDir(id)))) {
+  for (const id of compressible().inLine) {
     try {
       compression = { id, conversion: startCompression(meetingDir(id)), startedAt: Date.now() }
       return id
     } catch (error) {
       log.error(`meeting ${id} stays as WAV`, error)
-      failedToCompress.add(id)
+      giveUpCompressing(id)
     }
   }
   return null
@@ -99,12 +134,20 @@ interface ConversionDependencies {
 }
 
 export function registerAudioConversionIpc({ meetingsInUse, requestBackup }: ConversionDependencies) {
-  ipcMain.handle('audio-compression:enabled', compressesAudio)
   ipcMain.handle('audio-compression:enabled-set', (_event, enabled: boolean) => {
     if (typeof enabled !== 'boolean') throw new Error(t('error.invalidCompressAudio'))
-    if (!enabled) stopCompressing()
+    if (!enabled) stopCompressingAll()
     fs.writeFileSync(compressAudioFile(), String(enabled))
   })
+  ipcMain.handle('audio-compression:status', compressionStatus)
+  ipcMain.handle('audio-compression:compress-waiting', () => {
+    failedToCompress.clear()
+    audioToCompress.answerOffer()
+    audioToCompress.add(compressible().waiting)
+    return compressionStatus()
+  })
+  ipcMain.handle('audio-compression:keep-waiting', () => audioToCompress.answerOffer())
+  ipcMain.handle('audio-compression:stop', stopCompressingAll)
 
   // One meeting at a time, and never beside a recording or a transcription, which need the processor more.
   ipcMain.handle('audio-compression:next', () => {
@@ -112,7 +155,7 @@ export function registerAudioConversionIpc({ meetingsInUse, requestBackup }: Con
     stopCompressing()
     if (isAppClosing() || isRecording() || meetingsInUse().size) return null
     removeSpareWavs()
-    return compressesAudio() ? startNextCompression() : null
+    return startNextCompression()
   })
 
   ipcMain.handle('audio-compression:sound', () => currentCompression().conversion.readSound() ?? null)
@@ -121,18 +164,20 @@ export function registerAudioConversionIpc({ meetingsInUse, requestBackup }: Con
 
   ipcMain.handle('audio-compression:finish', (_event, outcome: CompressionOutcome) => {
     const { id, conversion, startedAt } = currentCompression()
-    try {
-      if (outcome === 'failed') failedToCompress.add(id)
-      if (outcome !== 'checked') return
+    if (outcome === 'checked') {
       conversion.replaceWav()
+      audioToCompress.remove(id)
       log.info(`meeting ${id} compressed duration=${audioSeconds(meetingDir(id)).toFixed(1)}s took=${((Date.now() - startedAt) / 1000).toFixed(1)}s`)
       requestBackup()
-    } catch (error) {
-      failedToCompress.add(id)
-      throw error
-    } finally {
-      stopCompressing(id)
     }
+    stopCompressing(id)
+  })
+
+  ipcMain.handle('audio-compression:failed', (_event, id: string) => {
+    if (compression?.id !== id) return false
+    stopCompressing(id)
+    giveUpCompressing(id)
+    return true
   })
 
   ipcMain.handle('audio-expansion:part', (_event, id: string) => currentExpansion(id).conversion.nextPart() ?? null)

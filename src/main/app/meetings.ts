@@ -11,7 +11,7 @@ import { readMoments, removeMoment } from '../meetings/meeting-moments.ts'
 import { readQuestions } from '../meetings/meeting-questions.ts'
 import { renameMeetingSpeaker } from '../meetings/meeting-speakers.ts'
 import { FILES, completedSteps, isMeetingSummaryLanguage, processMeeting, readIfExists } from '../processing/pipeline.ts'
-import { compressingId, restoreWav, stopCompressing } from './audio-conversion-ipc.ts'
+import { compressOnceTranscribed, compressingId, restoreWav, stopCompressing } from './audio-conversion-ipc.ts'
 import { logProcessing } from './log.ts'
 import { exportMeetingPdf } from './meeting-pdf.ts'
 import { meetingDir, modelsDir, notesDir } from './paths.ts'
@@ -63,6 +63,7 @@ export function registerMeetingIpc({ loadSettings, requestBackup, rememberDelete
         const voices = { known: settings.recognizeVoices ? voiceMemory.known() : undefined, keep: (prints: MeetingVoiceprints | undefined) => voiceMemory.keepOfMeeting(id, prints) }
         if (from === 'transcribe') {
           stopCompressing(id)
+          compressOnceTranscribed(id)
           await restoreWav(id, event.sender, controller.signal)
         }
         await processMeeting(meetingDir(id), settings, modelsDir(), steps.watching(report), from, transcribeInWorker, controller.signal, voices)

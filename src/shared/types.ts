@@ -276,8 +276,21 @@ export interface AudioPiecePart {
   progress: number
 }
 
-/** How compressing a meeting ended: its copy was decoded and sounds like the recording, it waits for another time, or it did not work. */
-export type CompressionOutcome = 'checked' | 'postponed' | 'failed'
+/** How compressing a meeting ended: its copy was decoded and sounds like the recording, or it waits for another time. */
+export type CompressionOutcome = 'checked' | 'postponed'
+
+export interface CompressionStatus {
+  /** Whether a meeting is compressed by itself after it is transcribed. */
+  enabled: boolean
+  /** Meetings being compressed or about to be. */
+  inLine: number
+  /** Transcribed meetings that stay as WAV until the user asks to compress them. `freeable` is an estimate, in bytes. */
+  waiting: { meetings: number; freeable: number }
+  /** How many of the waiting meetings could not be compressed since the app opened. */
+  failed: number
+  /** True until the user answers, while there is enough to free for the question to be worth it. */
+  offer: boolean
+}
 
 /** Why the main process asked the window to stop the recording. */
 /** A moment just marked in the recording under way: its place among the meeting's moments and where it is, in seconds. */

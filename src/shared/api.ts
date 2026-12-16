@@ -12,6 +12,7 @@ import type {
   CliPart,
   CliStatus,
   CompressionOutcome,
+  CompressionStatus,
   KeptVoices,
   MarkedMoment,
   DownloadProgress,
@@ -75,10 +76,16 @@ export interface AudioImportApi {
 
 /** The audio of the meetings, kept compressed. The window encodes and decodes; the files stay with the main process. */
 export interface AudioConversionApi {
-  isEnabled: () => Promise<boolean>
-  /** Turning it off stops the meeting being compressed, which stays as it was. */
+  status: () => Promise<CompressionStatus>
+  /** Turning it off also stops what is being compressed. */
   setEnabled: (enabled: boolean) => Promise<void>
-  /** Starts with the next meeting worth compressing and answers its id, or null when none is, the computer is busy or it is turned off. */
+  /** Puts the waiting meetings in line. `nextToCompress` hands them out. */
+  compressWaiting: () => Promise<CompressionStatus>
+  /** Leaves the waiting meetings as WAV and does not offer again. */
+  keepWaiting: () => Promise<void>
+  /** Takes every meeting out of the line. The one being compressed stays as it was. */
+  stop: () => Promise<void>
+  /** Starts with the next meeting in line and answers its id, or null when none is or the computer is busy. */
   nextToCompress: () => Promise<string | null>
   /** 16-bit samples, or null when the recording ended. */
   readSound: () => Promise<Uint8Array | null>
@@ -87,6 +94,8 @@ export interface AudioConversionApi {
   nextCompressedPart: () => Promise<AudioPiecePart | null>
   /** Only 'checked' puts the compressed file in the place of the recording. */
   finishCompression: (outcome: CompressionOutcome) => Promise<void>
+  /** Takes the meeting out of the line. Answers false when it had been stopped, which is not a failure. */
+  compressionFailed: (id: string) => Promise<boolean>
   onExpansionWanted: Listen<[id: string]>
   nextPartToExpand: (id: string) => Promise<AudioPiecePart | null>
   writeExpanded: (id: string, samples: Float32Array) => Promise<void>

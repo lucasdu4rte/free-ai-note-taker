@@ -32,6 +32,7 @@ export const uiLanguageFile = () => inUserData('language.txt')
 export const overlayOpacityFile = () => inUserData('overlay-opacity.txt')
 export const keepRunningFile = () => inUserData('keep-running.txt')
 export const compressAudioFile = () => inUserData('compress-audio.txt')
+export const audioToCompressFile = () => inUserData('audio-to-compress.json')
 export const logsDir = () => inUserData('logs')
 export const logFile = () => path.join(logsDir(), 'app.log')
 

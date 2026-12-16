@@ -41,5 +41,9 @@ export const hasSpareWav = (meetingDir: string) => isCompressed(meetingDir) && h
 
 export const removeWav = (meetingDir: string) => fs.rmSync(path.join(meetingDir, FILES.audio), { force: true })
 
+export const wasTranscribed = (meetingDir: string) => has(meetingDir, FILES.rawTranscript)
+
 /** Only a transcribed meeting is compressed, so the first transcription always hears the original recording. */
-export const canCompress = (meetingDir: string) => has(meetingDir, FILES.audio) && has(meetingDir, FILES.rawTranscript) && !isCompressed(meetingDir)
+export const canCompress = (meetingDir: string) => has(meetingDir, FILES.audio) && wasTranscribed(meetingDir) && !isCompressed(meetingDir)
+
+export const wavBytes = (meetingDir: string) => fs.statSync(path.join(meetingDir, FILES.audio)).size

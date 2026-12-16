@@ -3,6 +3,7 @@ import { showView } from '../navigation.ts'
 import { state } from '../state.ts'
 import { initMeetingAsk } from './ask.ts'
 import { compressMeetings, initAudioConversion } from './audio-conversion.ts'
+import { initCompression, refreshCompression } from './compression.ts'
 import { initMeetingContent } from './content.ts'
 import { initMeetingDetail, reloadAudio, showMeeting, toggleLock } from './detail.ts'
 import { initMeetingList, refreshList } from './list.ts'
@@ -23,7 +24,8 @@ async function showMeetingWhereItWas(id: string) {
 export function initMeetings() {
   initMeetingList({ openMeeting: showMeeting })
   initProcessing({ reopenMeeting: showMeeting })
-  initAudioConversion({ onCompressed: reloadAudio })
+  initAudioConversion({ onCompressed: reloadAudio, onChange: refreshCompression })
+  initCompression()
   initMeetingContent()
   initMeetingSummaryLanguage()
   initMeetingSummaryStyle()

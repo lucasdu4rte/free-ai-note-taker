@@ -9,9 +9,10 @@ import {
   parseSummary,
   parseTranscript,
   releaseUpdate,
+  roughSize,
+  shortcutLabel,
   stepStates,
   summaryPreview,
-  shortcutLabel,
   toggleTask,
 } from '../src/shared/notes.ts'
 import type { ShortcutKey } from '../src/shared/notes.ts'
@@ -128,4 +129,8 @@ test('a microphone the system switched off sends digital silence, unlike a quiet
   assert.ok(isDigitalSilence(new Float32Array(16000)))
   assert.ok(!isDigitalSilence(Float32Array.from({ length: 16000 }, (_, i) => (i % 2 ? 0.0004 : -0.0004))))
   assert.ok(!isDigitalSilence(new Float32Array(0)))
+})
+
+test('an estimated size is rounded to what can be promised', () => {
+  assert.deepEqual([0, 2.2e6, 96.4e6, 748.8e6, 1.26e9].map(roughSize), ['1 MB', '2 MB', '96 MB', '750 MB', '1,3 GB'])
 })

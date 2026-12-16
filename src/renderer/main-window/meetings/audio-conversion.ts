@@ -117,28 +117,41 @@ async function compressCurrent() {
   }
 }
 
-let compressing = false
-let onCompressed: (id: string) => Promise<void> = async () => {}
+interface ConversionHooks {
+  onCompressed: (id: string) => Promise<void>
+  /** A meeting was compressed, failed or went back to the line. */
+  onChange: () => Promise<void>
+}
 
-async function compressWaiting() {
+let hooks: ConversionHooks = { onCompressed: async () => {}, onChange: async () => {} }
+let compressing = false
+let askedAgain = false
+
+async function compressInLine() {
   for (let id = await api.audioConversion.nextToCompress(); id; id = await api.audioConversion.nextToCompress()) {
     try {
       if (!(await compressCurrent())) return
-      onCompressed(id).catch((error: unknown) => console.error('Could not go on with the compressed audio:', error))
+      hooks.onCompressed(id).catch((error: unknown) => console.error('Could not go on with the compressed audio:', error))
     } catch (error) {
-      console.error('Could not compress the audio of a meeting, which stays as it was:', error)
-      await api.audioConversion.finishCompression('failed').catch(() => {})
+      const hadBeenStopped = !(await api.audioConversion.compressionFailed(id))
+      if (!hadBeenStopped) console.error('Could not compress the audio of a meeting, which stays as it was:', error)
     }
+    await hooks.onChange()
   }
 }
 
-/** Compresses the meetings already transcribed, one by one in the background. Does not wait for them. */
+/** Compresses the meetings in line, one by one in the background. Does not wait for them. */
 export function compressMeetings() {
+  askedAgain = compressing
   if (compressing) return
   compressing = true
-  compressWaiting()
-    .catch((error: unknown) => console.error('Could not look for meetings to compress:', error))
-    .finally(() => (compressing = false))
+  compressInLine()
+    .then(hooks.onChange)
+    .catch((error: unknown) => console.error('Could not go on compressing the meetings:', error))
+    .finally(() => {
+      compressing = false
+      if (askedAgain) compressMeetings()
+    })
 }
 
 async function expand(id: string) {
@@ -153,7 +166,7 @@ async function expand(id: string) {
   }
 }
 
-export function initAudioConversion(hooks: { onCompressed: (id: string) => Promise<void> }) {
-  onCompressed = hooks.onCompressed
+export function initAudioConversion(conversionHooks: ConversionHooks) {
+  hooks = conversionHooks
   api.audioConversion.onExpansionWanted(expand)
 }

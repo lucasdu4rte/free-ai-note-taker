@@ -11,7 +11,7 @@ import type { ElectronApplication, Page } from 'playwright-core'
 import { HEADER_BYTES, SAMPLE_RATE, encodeWav, wavHeader } from '../../src/main/processing/wav.ts'
 import { ACTIVITY_FRAME_SAMPLES, decodeActivityTrack } from '../../src/shared/activity-track.ts'
 import { MESSAGES } from '../../src/shared/messages.ts'
-import type { Settings } from '../../src/shared/types.ts'
+import type { CompressionStatus, Settings } from '../../src/shared/types.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
 const MEETING_ID = '2026-01-15 10-00-00'
@@ -787,6 +787,7 @@ function homeWithAudioToCompress() {
 
 test('compresses the audio of a transcribed meeting, which still plays from its time marks and can be transcribed again', async () => {
   const folder = homeWithAudioToCompress()
+  fs.writeFileSync(meetingsToCompress(folder), JSON.stringify({ ids: [COMPRESSED_ID, UNTRANSCRIBED_ID] }))
   const has = (id: string, name: string) => fs.existsSync(path.join(meetingDirIn(folder, id), name))
   await launchedIn(folder, async (window, startupErrors) => {
     await waitUntil(() => has(COMPRESSED_ID, 'audio.opus') && !has(COMPRESSED_ID, 'audio.wav'), 'the meeting to be compressed')
@@ -809,31 +810,100 @@ test('compresses the audio of a transcribed meeting, which still plays from its 
   })
 })
 
-test('keeps the WAV while compressing is turned off in the settings, even of the meeting being compressed', async () => {
+const meetingsToCompress = (folder: string) => path.join(folder, 'userData', 'audio-to-compress.json')
+const audioOf = (folder: string, id: string) => fs.readdirSync(meetingDirIn(folder, id)).filter((name) => name.startsWith('audio.'))
+
+async function openRecordingSettings(window: Page) {
+  await window.locator('button[data-view="settings"]').click()
+  await window.locator('button[data-page="recording"]').click()
+}
+
+test('leaves the meetings from before as WAV until asked to compress them in the settings', async () => {
   const folder = homeWithAudioToCompress()
-  const preference = path.join(folder, 'userData', 'compress-audio.txt')
-  fs.writeFileSync(preference, 'false')
-  const audioOf = (id: string) => fs.readdirSync(meetingDirIn(folder, id)).filter((name) => name.startsWith('audio.'))
+  await launchedIn(folder, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    await openRecordingSettings(window)
+    await window.locator('#compression-hint').getByText(text['compression.waiting.one'].replace('{size}', '2 MB')).waitFor()
+    assert.equal(await window.locator('#compress-audio').isChecked(), true)
+    assert.equal(await window.evaluate('window.api.audioConversion.nextToCompress()'), null)
+    assert.deepEqual(audioOf(folder, COMPRESSED_ID), ['audio.wav'])
+    await window.locator('button[data-view="meetings"]').click()
+    assert.equal(await window.locator('#compression-card').isVisible(), false)
+
+    await openRecordingSettings(window)
+    await window.locator('#compression-row-start').click()
+    await window.locator('#compression-hint').getByText(text['compression.done.one'].replace('{size}', '2 MB')).waitFor()
+    assert.deepEqual([audioOf(folder, COMPRESSED_ID), audioOf(folder, UNTRANSCRIBED_ID)], [['audio.opus'], ['audio.wav']])
+    assert.deepEqual(startupErrors, [])
+
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(UNTRANSCRIBED_ID)}, 'transcribe').catch(() => {})`)
+    assert.deepEqual(JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids, [UNTRANSCRIBED_ID])
+    await window.locator('#compress-audio').uncheck()
+    await waitUntil(() => JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids.length === 0, 'turning it off to empty the line')
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(UNTRANSCRIBED_ID)}, 'transcribe').catch(() => {})`)
+    assert.deepEqual(JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids, [])
+  })
+})
+
+test('says which meetings could not be compressed, and leaves them as they were', async () => {
+  const folder = homeWithAudioToCompress()
+  const wav = path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav')
+  const recording = fs.readFileSync(wav)
+  fs.writeFileSync(wav, 'not a recording')
+  await launchedIn(folder, async (window) => {
+    const text = await textsShown(window)
+    const hint = window.locator('#compression-hint')
+    await openRecordingSettings(window)
+    await window.locator('#compression-row-start').click()
+    await hint.getByText(text['compression.failed.one']).waitFor()
+    assert.equal(await window.locator('#compression-row-start').textContent(), text['step.retry'])
+    assert.equal(fs.readFileSync(wav, 'utf8'), 'not a recording')
+
+    fs.writeFileSync(wav, recording)
+    await window.locator('#compression-row-start').click()
+    await waitUntil(() => audioOf(folder, COMPRESSED_ID).join() === 'audio.opus', 'the second try to compress it')
+    await hint.getByText(text['compression.failed.one']).waitFor({ state: 'detached' })
+  })
+})
+
+// An hour of silence that takes no room on the disk.
+function makeItAnHourLong(wav: string) {
+  const bytes = 3600 * SAMPLE_RATE * 2
+  fs.writeFileSync(wav, wavHeader(bytes))
+  fs.truncateSync(wav, HEADER_BYTES + bytes)
+}
+
+test('offers once, beside the list, to compress the meetings from before, which can be stopped or turned down', async () => {
+  const folder = homeWithAudioToCompress()
+  makeItAnHourLong(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav'))
   const unfinished = () => fs.readdirSync(path.dirname(meetingDirIn(folder, COMPRESSED_ID))).filter((name) => name.startsWith('.audio-conversion-'))
   await launchedIn(folder, async (window, startupErrors) => {
-    const audioConversion = (call: string) => window.evaluate(`window.api.audioConversion.${call}`)
-    await window.locator('button[data-view="settings"]').click()
-    await window.locator('button[data-page="recording"]').click()
-    const toggle = window.locator('#compress-audio')
-    assert.equal(await toggle.isChecked(), false)
-    assert.equal(await audioConversion('nextToCompress()'), null)
+    const text = await textsShown(window)
+    const card = window.locator('#compression-card')
+    await card.getByText(text['compression.offerTitle'].replace('{size}', '100 MB')).waitFor()
+    assert.equal(await window.locator('#compression-keep').isVisible(), true)
 
-    await audioConversion('setEnabled(true)')
-    assert.equal(await audioConversion('nextToCompress()'), COMPRESSED_ID)
-    assert.equal(unfinished().length, 1)
-    await audioConversion('setEnabled(false)')
-    await assert.rejects(audioConversion("finishCompression('checked')"), /No meeting is being compressed/)
-    assert.deepEqual([audioOf(COMPRESSED_ID), unfinished()], [['audio.wav'], []])
+    await window.locator('#compression-start').focus()
+    await window.keyboard.press('Enter')
+    await card.getByText(text['compression.running.one']).waitFor()
+    await waitUntil(() => unfinished().length === 1, 'the compression to start')
+    assert.equal(await window.evaluate('document.activeElement.id'), 'compression-stop')
+    await window.keyboard.press('Enter')
+    await card.waitFor({ state: 'hidden' })
+    assert.deepEqual([audioOf(folder, COMPRESSED_ID), unfinished()], [['audio.wav'], []])
 
-    await toggle.check()
-    await waitUntil(() => audioOf(COMPRESSED_ID).join() === 'audio.opus', 'the meeting to be compressed once turned on')
-    await toggle.uncheck()
-    await waitUntil(() => fs.readFileSync(preference, 'utf8') === 'false', 'the choice to be saved')
+    await openRecordingSettings(window)
+    assert.equal(await window.locator('#compression-row-start').isVisible(), true)
+
+    fs.rmSync(meetingsToCompress(folder))
+    await window.reload()
+    await window.locator('#compression-keep').click()
+    await card.waitFor({ state: 'hidden' })
+    await window.reload()
+    await window.locator('#meetings .row').first().waitFor()
+    assert.equal(((await window.evaluate('window.api.audioConversion.status()')) as CompressionStatus).offer, false)
+    assert.equal(await card.isVisible(), false)
+    assert.deepEqual(audioOf(folder, COMPRESSED_ID), ['audio.wav'])
     assert.deepEqual(startupErrors, [])
   })
 })
