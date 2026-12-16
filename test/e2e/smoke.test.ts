@@ -51,6 +51,9 @@ async function mainWindow(launched: ElectronApplication) {
   return launched.windows().find(isMain) ?? launched.waitForEvent('window', isMain)
 }
 
+// The buttons show before they answer to clicks. The meetings are loaded after every button is ready.
+const untilReady = (window: Page) => window.locator('#meetings .row').first().waitFor()
+
 const logFile = (folder: string) => path.join(folder, 'userData', 'logs', 'app.log')
 const readLog = (folder: string) => (fs.existsSync(logFile(folder)) ? fs.readFileSync(logFile(folder), 'utf8') : '')
 
@@ -329,6 +332,7 @@ async function launchedIn(folder: string, check: (window: Page, startupErrors: s
     }
     window.on('framenavigated', clearBeforeReload)
     await window.reload()
+    await untilReady(window)
     await check(window, startupErrors)
   } finally {
     await launched.close()
@@ -1246,6 +1250,7 @@ test('writes the summary as the kind of meeting, with the names and the instruct
     const window = await mainWindow(launched)
     const errors: string[] = []
     collectErrors(window, errors)
+    await untilReady(window)
     await window.locator('button[data-view="settings"]').click()
     await window.locator('button[data-page="llm"]').click()
     await pickOption(window, '#summary-style', 'standup')
@@ -1384,6 +1389,7 @@ test('answers a question across meetings, opens cited meetings and moments, mark
       const window = await mainWindow(asking)
       const errors: string[] = []
       collectErrors(window, errors)
+      await untilReady(window)
       await window.locator('button[data-view="ask"]').click()
       await window.locator('#ask-all-log .ask-suggestions').waitFor()
       assert.equal(await window.locator('#ask-all-log .ask-suggestions button').count(), 3)
@@ -1438,6 +1444,7 @@ test('answers a question across meetings, opens cited meetings and moments, mark
       const window = await mainWindow(nextStart)
       const errors: string[] = []
       collectErrors(window, errors)
+      await untilReady(window)
       await window.locator('button[data-view="ask"]').click()
       await window.locator('#ask-all-log .card').nth(1).waitFor()
       await window.locator('#ask-all-log .source-mark.gone').getByText(SECOND_MEETING_TITLE).first().waitFor()
