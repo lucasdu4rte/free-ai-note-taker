@@ -1,4 +1,5 @@
 // Shapes that cross the process boundary (IPC) or are saved to disk. Pure types: no Node or DOM.
+import type { Moment } from './moments.ts'
 import type { SpeakerNames } from './speakers.ts'
 
 export type Step = 'transcribe' | 'clean' | 'summarize'
@@ -24,6 +25,12 @@ export interface LlmConfig {
   timeoutSeconds: string
 }
 
+/** What the app keeps to recognize voices: the people the user named, and how many meetings have their participants' voices measured. */
+export interface KeptVoices {
+  names: string[]
+  meetings: number
+}
+
 export interface Settings {
   transcription: TranscriptionConfig
   transcriptionProfiles: Record<string, TranscriptionConfig>
@@ -33,6 +40,10 @@ export interface Settings {
   summaryLanguage: string
   /** What the user's own lines are called in a transcript. Empty, or missing in settings from before it existed, calls them "Me". */
   userName?: string
+  /** False keeps everyone heard through the computer as one group; anything else tells them apart by voice. */
+  tellParticipantsApart?: boolean
+  /** Keeps a measure of the voice of each participant the user names, to name them in the next meetings. */
+  recognizeVoices?: boolean
   /** One of SUMMARY_STYLES: the kind of meeting the summaries are organized for. */
   summaryStyle: string
   /** What the user asks of every summary, as typed. */
@@ -76,8 +87,20 @@ export interface MeetingQuestion {
   askedAt: string
 }
 
+/** A meeting the AI was given to answer a question asked across the meetings. The answer calls it R1, R2… by `ref`. */
+export interface QuestionSource {
+  ref: number
+  id: string
+  title: string
+}
+
+/** A question asked about every meeting at once. `sources` are the meetings the answer was written from. */
+export interface LibraryQuestion extends MeetingQuestion {
+  sources: QuestionSource[]
+}
+
 /** How asking ended. A failure of the AI services is not one of these: it rejects with the error. */
-export type AskResult = { status: 'answered'; exchange: MeetingQuestion } | { status: 'cancelled' } | { status: 'no-service' }
+export type AskResult<Exchange = MeetingQuestion> = { status: 'answered'; exchange: Exchange } | { status: 'cancelled' } | { status: 'no-service' }
 
 export interface MeetingDetails extends MeetingContent {
   audioUrl?: string
@@ -85,6 +108,8 @@ export interface MeetingDetails extends MeetingContent {
   summaryLanguage: string
   summaryStyle: string
   questions: MeetingQuestion[]
+  /** The moments the user marked while recording, in the order they happened. */
+  moments: Moment[]
 }
 
 export interface MeetingSearchResult {
@@ -153,6 +178,8 @@ export interface CliStatus {
   command: CliPartStatus
   skill: CliPartStatus
   wslCommand: string | null
+  /** The settings an AI app needs to reach the meetings over the Model Context Protocol. Null in the portable app. */
+  mcpConfig: string | null
 }
 
 export interface UpdateSummary {
@@ -249,7 +276,29 @@ export interface AudioPiecePart {
   progress: number
 }
 
+/** How compressing a meeting ended: its copy was decoded and sounds like the recording, or it waits for another time. */
+export type CompressionOutcome = 'checked' | 'postponed'
+
+export interface CompressionStatus {
+  /** Whether a meeting is compressed by itself after it is transcribed. */
+  enabled: boolean
+  /** Meetings being compressed or about to be. */
+  inLine: number
+  /** Transcribed meetings that stay as WAV until the user asks to compress them. `freeable` is an estimate, in bytes. */
+  waiting: { meetings: number; freeable: number }
+  /** How many of the waiting meetings could not be compressed since the app opened. */
+  failed: number
+  /** True until the user answers, while there is enough to free for the question to be worth it. */
+  offer: boolean
+}
+
 /** Why the main process asked the window to stop the recording. */
+/** A moment just marked in the recording under way: its place among the meeting's moments and where it is, in seconds. */
+export interface MarkedMoment {
+  index: number
+  seconds: number
+}
+
 export type RecordingStopReason = 'disk-full' | 'write-failed'
 
 export type OverlayState = { phase: 'hidden' } | { phase: 'recording'; startedAt: number; systemAudio: boolean; micMuted: boolean; collapsed: boolean; llm: string }

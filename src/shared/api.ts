@@ -1,7 +1,9 @@
 // The IPC contract: everything the preload script exposes to the windows as `window.api`.
 // The preload implements this interface and the main process answers each channel in src/main.
+import type { Speaker } from './speakers.ts'
 import type {
   AskResult,
+  LibraryQuestion,
   AudioFileChoice,
   AudioPiecePart,
   BackupProgress,
@@ -9,6 +11,10 @@ import type {
   BackupStatus,
   CliPart,
   CliStatus,
+  CompressionOutcome,
+  CompressionStatus,
+  KeptVoices,
+  MarkedMoment,
   DownloadProgress,
   DragResult,
   ImportResult,
@@ -68,6 +74,35 @@ export interface AudioImportApi {
   cancel: () => Promise<void>
 }
 
+/** The audio of the meetings, kept compressed. The window encodes and decodes; the files stay with the main process. */
+export interface AudioConversionApi {
+  status: () => Promise<CompressionStatus>
+  /** Turning it off also stops what is being compressed. */
+  setEnabled: (enabled: boolean) => Promise<void>
+  /** Puts the waiting meetings in line. `nextToCompress` hands them out. */
+  compressWaiting: () => Promise<CompressionStatus>
+  /** Leaves the waiting meetings as WAV and does not offer again. */
+  keepWaiting: () => Promise<void>
+  /** Takes every meeting out of the line. The one being compressed stays as it was. */
+  stop: () => Promise<void>
+  /** Starts with the next meeting in line and answers its id, or null when none is or the computer is busy. */
+  nextToCompress: () => Promise<string | null>
+  /** 16-bit samples, or null when the recording ended. */
+  readSound: () => Promise<Uint8Array | null>
+  writePackets: (packets: Uint8Array[]) => Promise<void>
+  /** The compressed file back, to check it. null when the whole file was handed out. */
+  nextCompressedPart: () => Promise<AudioPiecePart | null>
+  /** Only 'checked' puts the compressed file in the place of the recording. */
+  finishCompression: (outcome: CompressionOutcome) => Promise<void>
+  /** Takes the meeting out of the line. Answers false when it had been stopped, which is not a failure. */
+  compressionFailed: (id: string) => Promise<boolean>
+  onExpansionWanted: Listen<[id: string]>
+  nextPartToExpand: (id: string) => Promise<AudioPiecePart | null>
+  writeExpanded: (id: string, samples: Float32Array) => Promise<void>
+  finishExpansion: (id: string) => Promise<void>
+  expansionFailed: (id: string, reason: string) => void
+}
+
 export interface OverlayApi {
   getState: () => Promise<OverlayState>
   uiLanguage: () => Promise<UiLanguageState>
@@ -82,6 +117,9 @@ export interface OverlayApi {
   startDrag: () => void
   endDrag: () => Promise<DragResult>
   openSettings: () => void
+  /** Marks this moment of the recording under way. Null when nothing is being recorded or the meeting has too many moments. */
+  markMoment: () => Promise<MarkedMoment | null>
+  noteMoment: (index: number, note: string) => Promise<void>
 }
 
 export interface Api {
@@ -118,6 +156,13 @@ export interface Api {
   readMeeting: (id: string) => Promise<MeetingDetails>
   toggleTask: (id: string, index: number, done: boolean) => Promise<void>
   renameMeeting: (id: string, title: string) => Promise<void>
+  /** Calls one speaker of the meeting's transcript by another name. */
+  renameSpeaker: (id: string, speaker: Speaker, name: string) => Promise<void>
+  removeMoment: (id: string, index: number) => Promise<void>
+  keptVoices: () => Promise<KeptVoices>
+  forgetVoice: (name: string) => Promise<void>
+  /** Forgets every known voice, and the voices of the participants nobody named yet. */
+  forgetAllVoices: () => Promise<void>
   meetingMenu: (id: string, canDelete: boolean, locked: boolean) => void
   lockMeeting: (id: string, locked: boolean) => Promise<void>
   setMeetingSummaryLanguage: (id: string, choice: string) => Promise<void>
@@ -125,6 +170,11 @@ export interface Api {
   askMeeting: (id: string, question: string) => Promise<AskResult>
   cancelAsking: (id: string) => void
   clearMeetingQuestions: (id: string) => Promise<void>
+  /** Asks every meeting at once: the answer comes from the ones closest to the question. */
+  askLibrary: (question: string) => Promise<AskResult<LibraryQuestion>>
+  cancelAskingLibrary: () => void
+  libraryQuestions: () => Promise<LibraryQuestion[]>
+  clearLibraryQuestions: () => Promise<void>
   onMeetingMenuAction: Listen<[id: string, action: MeetingMenuAction]>
   openMeeting: (id: string) => Promise<string>
   /** Answers where the PDF was saved, or null when the user closed the dialog without choosing. */
@@ -159,6 +209,7 @@ export interface Api {
   onShowSettings: Listen<[]>
   importMeetings: () => Promise<ImportResult | null>
   audioImport: AudioImportApi
+  audioConversion: AudioConversionApi
   backup: BackupApi
   overlay: OverlayApi
 }

@@ -6,6 +6,7 @@ import { renderMeetingAsk } from './ask.ts'
 import { renderSummary, renderTab, renderTranscript, showMeetingSpot } from './content.ts'
 import type { MeetingSpot } from './content.ts'
 import { refreshList, renderList } from './list.ts'
+import { keepPlaying } from './playback.ts'
 import { renderSteps } from './processing.ts'
 import { shown } from './shown-meeting.ts'
 import { flashMeetingStatus } from './status.ts'
@@ -16,7 +17,7 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
   const meeting = state.meetings.find((m) => m.id === id)
   if (!meeting) return
   state.selectedId = id
-  const { summary, transcript, speakers, audioUrl, done, summaryLanguage, summaryStyle, questions } = await api.readMeeting(id)
+  const { summary, transcript, speakers, audioUrl, done, summaryLanguage, summaryStyle, questions, moments } = await api.readMeeting(id)
   shown.summaryText = summary
   shown.transcriptText = transcript
   shown.speakers = speakers
@@ -24,6 +25,7 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
   shown.summaryLanguage = summaryLanguage
   shown.summaryStyle = summaryStyle
   shown.questions = questions
+  shown.moments = moments
   shown.hasAudio = Boolean(audioUrl)
   $('#meeting').hidden = false
   $('#title').textContent = titleOf(meeting)
@@ -43,9 +45,28 @@ export async function showMeeting(id: string, spot?: MeetingSpot) {
 function renderPlayer(audioUrl: string | undefined) {
   const player = $<HTMLAudioElement>('#player')
   player.hidden = !audioUrl
-  if (!audioUrl) return player.removeAttribute('src')
+  if (!audioUrl) return forgetAudio(player)
   // Reassigning the same URL would restart the audio when the meeting view refreshes after processing.
   if (player.getAttribute('src') !== audioUrl) player.src = audioUrl
+}
+
+// Without the load(), the player keeps reading the file it had, and fails over and over once that file is deleted.
+function forgetAudio(player: HTMLAudioElement) {
+  if (!player.hasAttribute('src')) return
+  player.removeAttribute('src')
+  player.load()
+}
+
+/** Goes on playing from the same spot after the file of the open meeting gave its place to another. */
+export async function reloadAudio(id: string) {
+  if (id !== state.selectedId) return
+  const { audioUrl } = await api.readMeeting(id)
+  const player = $<HTMLAudioElement>('#player')
+  if (id !== state.selectedId || player.getAttribute('src') === audioUrl) return
+  const { currentTime, paused } = player
+  renderPlayer(audioUrl)
+  player.currentTime = currentTime
+  if (!paused) keepPlaying()
 }
 
 export async function toggleLock(id: string) {

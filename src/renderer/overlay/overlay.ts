@@ -1,7 +1,9 @@
 import { setLocale, t } from '../../shared/i18n.ts'
+import { MAX_MOMENT_NOTE_LENGTH } from '../../shared/moments.ts'
+import { formatTime } from '../../shared/notes.ts'
 import { reportUncaughtErrors } from '../error-reports.ts'
 import { translateStatic } from '../i18n-dom.ts'
-import type { OverlayState } from '../../shared/types.ts'
+import type { MarkedMoment, OverlayState } from '../../shared/types.ts'
 
 type RecordingState = Extract<OverlayState, { phase: 'recording' }>
 
@@ -46,7 +48,55 @@ const VIEWS = {
   hidden() {
     $('bar').hidden = false
     $('ball-wrap').hidden = true
+    closeNote()
   },
+}
+
+const MARKED_FLASH_MS = 1200
+// Most moments get no note: the field leaves by itself instead of waiting over the meeting for an Esc.
+const UNTOUCHED_NOTE_MS = 8000
+const noteField = () => $('moment-note') as HTMLInputElement
+let noted: MarkedMoment | undefined
+let untouchedNote: number | undefined
+
+function closeNote() {
+  clearTimeout(untouchedNote)
+  noted = undefined
+  $('moment-form').hidden = true
+  $('chip-llm').hidden = false
+}
+
+async function saveNote() {
+  const moment = noted
+  const note = noteField().value
+  closeNote()
+  if (moment && note.trim()) await overlay.noteMoment(moment.index, note)
+}
+
+function askNote(moment: MarkedMoment) {
+  const time = formatTime(moment.seconds)
+  noted = moment
+  $('moment-status').textContent = t('moment.marked', { time })
+  $('chip-llm').hidden = true
+  $('moment-form').hidden = false
+  noteField().value = ''
+  noteField().placeholder = t('moment.notePlaceholder', { time })
+  noteField().focus()
+  clearTimeout(untouchedNote)
+  untouchedNote = setTimeout(() => noteField().value || closeNote(), UNTOUCHED_NOTE_MS)
+}
+
+// The moment is saved by the click; the note that may follow is an extra to it.
+async function markMoment() {
+  await saveNote()
+  const moment = await overlay.markMoment().catch(() => null)
+  if (!moment) {
+    $('moment-status').textContent = t('moment.notMarked')
+    return
+  }
+  $('moment').classList.add('marked')
+  setTimeout(() => $('moment').classList.remove('marked'), MARKED_FLASH_MS)
+  askNote(moment)
 }
 
 function show(...parts: string[]) {
@@ -110,6 +160,19 @@ $('ball').onclick = (event) => {
   if (event.detail === 0) leaveThen($('ball'), () => overlay.setCollapsed(false))
 }
 $('mic').onclick = () => overlay.toggleMic()
+$('moment').onclick = markMoment
+noteField().maxLength = MAX_MOMENT_NOTE_LENGTH
+noteField().oninput = () => clearTimeout(untouchedNote)
+// addEventListener, because a handler set as a property cancels the key when it returns false, and nothing could be typed.
+noteField().addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeNote()
+})
+// Clicking back on the meeting must not lose what was typed.
+noteField().onblur = saveNote
+$('moment-form').onsubmit = (event) => {
+  event.preventDefault()
+  saveNote()
+}
 $('chip-llm').onclick = () => overlay.openSettings()
 
 applyOpacity(await overlay.getOpacity())

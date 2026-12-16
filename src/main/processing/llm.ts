@@ -1,7 +1,9 @@
 import { completeWithClaude, listClaudeModels } from './anthropic.ts'
 import { isAcceptableReview } from './review-check.ts'
 import { isContentLanguage, languageName, t } from '../../shared/i18n.ts'
-import { hasOwnName } from '../../shared/speakers.ts'
+import { formatTime } from '../../shared/notes.ts'
+import { hasOwnName, isParticipant, speakersIn } from '../../shared/speakers.ts'
+import type { Moment } from '../../shared/moments.ts'
 import type { SpeakerNames } from '../../shared/speakers.ts'
 import type { LlmConfig, ModelListRequest, SettingsSection, TranscriptionConfig } from '../../shared/types.ts'
 
@@ -110,7 +112,27 @@ Seja breve, sem título nem introdução.`
 export function speakersInstruction(speakers: SpeakerNames | undefined) {
   if (!speakers) return ''
   const recordedBy = hasOwnName(speakers) ? `de ${speakers.me}, que gravou a reunião,` : 'de quem gravou a reunião'
-  return `\nNa transcrição, as linhas que começam com "${speakers.me}:" são falas ${recordedBy} e as que começam com "${speakers.others}:" são das outras pessoas: use isso para atribuir cada tarefa e cada decisão a quem de fato a assumiu.`
+  return `\nNa transcrição, as linhas que começam com "${speakers.me}:" são falas ${recordedBy} e ${whoTheOthersAre(speakers)}: use isso para atribuir cada tarefa e cada decisão a quem de fato a assumiu.`
+}
+
+/**
+ * What the summary is told of the moments the user marked while recording. The notes are the user's own words about
+ * the meeting, so they go in as they were typed.
+ */
+export function momentsInstruction(moments: Moment[]) {
+  if (!moments.length) return ''
+  const marked = moments.map(({ seconds, note }) => (note ? `[${formatTime(seconds)}] "${note.replaceAll('"', "'")}"` : `[${formatTime(seconds)}]`)).join('; ')
+  return `\nQuem gravou marcou estes momentos da reunião como importantes, alguns com uma anotação própria entre aspas: ${marked}. Cada marca foi feita alguns segundos depois do que interessava. Garanta que o resumo cubra o que foi dito perto de cada uma, e trate as anotações como lembretes de quem gravou, não como falas da reunião.`
+}
+
+/** How a prompt says which lines are whose, for everyone but the user. */
+export function whoTheOthersAre(speakers: SpeakerNames) {
+  const participants = speakersIn(speakers)
+    .filter(isParticipant)
+    .map((participant) => `"${speakers[participant]}:"`)
+  const asAGroup = `as que começam com "${speakers.others}:" são das outras pessoas`
+  if (!participants.length) return asAGroup
+  return `as que começam com ${participants.join(', ')} são cada uma de uma pessoa diferente entre as outras, e ${asAGroup} que não deu para distinguir`
 }
 
 const CLEANUP_BLOCK_CHARS = 4000

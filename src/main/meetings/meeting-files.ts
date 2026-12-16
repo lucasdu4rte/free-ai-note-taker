@@ -5,6 +5,7 @@ export const MEETING_ID = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/
 
 export const FILES = {
   audio: 'audio.wav',
+  compressedAudio: 'audio.opus',
   speakerActivity: 'quem-falou.bin',
   rawTranscript: 'transcricao-bruta.md',
   transcript: 'transcricao.md',
@@ -17,6 +18,7 @@ export const FILES = {
   summaryLanguage: 'idioma-do-resumo.txt',
   summaryStyle: 'tipo-de-reuniao.txt',
   questions: 'perguntas.json',
+  moments: 'momentos.json',
 }
 
 export function readIfExists(filePath: string) {

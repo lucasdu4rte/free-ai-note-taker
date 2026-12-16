@@ -4,10 +4,12 @@ import { excerptAround, matchRanges } from '../../../shared/search.ts'
 import { withSpeaker } from '../../../shared/speakers.ts'
 import type { SpeakerNames } from '../../../shared/speakers.ts'
 import type { MeetingInfo, MeetingSearchHit, MeetingSearchHits } from '../../../shared/types.ts'
+import { renderLibraryAsk } from '../ask/ask-library.ts'
 import { $, api, el } from '../dom.ts'
 import { countText, formatWhen, stepLabel, titleOf } from '../format.ts'
 import { isProcessing, runs, state } from '../state.ts'
 import { tasksChanged } from '../tasks/changes.ts'
+import { refreshCompression } from './compression.ts'
 import type { MeetingSpot } from './content.ts'
 import { lockIcon } from './lock.ts'
 import { currentSearch, initSearch, refreshSearch } from './search.ts'
@@ -39,7 +41,9 @@ export async function refreshList() {
   state.meetings = await api.listMeetings()
   renderList()
   refreshSearch()
+  refreshCompression()
   tasksChanged()
+  if (!$('#view-ask').hidden) renderLibraryAsk()
 }
 
 function meetingRow(meeting: MeetingInfo, title: RowText, details: Node[], open: () => void) {

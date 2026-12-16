@@ -45,10 +45,12 @@ function playbackFailed(error: unknown) {
   flashMeetingStatus(t('audio.cannotPlay'), 5000)
 }
 
+export const keepPlaying = () => player().play().catch(playbackFailed)
+
 export function playFrom(seconds: number) {
   following = true
   player().currentTime = seconds
-  player().play().catch(playbackFailed)
+  keepPlaying()
 }
 
 export function timeMark(time: string, seconds: number) {

@@ -21,6 +21,18 @@ export function wavHeader(dataBytes: number, sampleRate = SAMPLE_RATE) {
   return header
 }
 
+export const wavSeconds = (file: string) => (fs.existsSync(file) ? (fs.statSync(file).size - HEADER_BYTES) / (SAMPLE_RATE * 2) : 0)
+
+// The sizes are left out: they say 0 bytes in a recording cut short by a crash.
+const FORMAT_BYTES = [8, 40] as const
+
+/** Whether an open file is the 16 kHz mono WAV the app writes, and not one somebody put in its place. */
+export function isMeetingWav(fd: number) {
+  const header = Buffer.alloc(HEADER_BYTES)
+  fs.readSync(fd, header, 0, HEADER_BYTES, 0)
+  return header.subarray(...FORMAT_BYTES).equals(wavHeader(0).subarray(...FORMAT_BYTES))
+}
+
 export function floatToInt16(samples: Float32Array) {
   const pcm = new Int16Array(samples.length)
   for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-1, Math.min(1, samples[i])) * 0x7fff

@@ -34,8 +34,13 @@
       .wave { display: flex; align-items: center; gap: 2px; height: 24px; }
       .wave span { display: block; width: 3px; height: 3px; border-radius: 2px; background: #f2f2f2; transition: height 50ms linear; }
       .sources { flex-grow: 1; display: flex; align-items: center; gap: 12px; color: #a3a3a8; }
-      .mic { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: #f2f2f2; }
-      .mic:hover { background: rgba(255, 255, 255, 0.12); }
+      .mic, .moment { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: #f2f2f2; }
+      .mic:hover, .moment:hover { background: rgba(255, 255, 255, 0.12); }
+      .moment.marked { background: #f2f2f2; color: #0c0c0d; }
+      .moment-form { display: flex; gap: 6px; }
+      .moment-form input { width: 340px; min-height: 26px; box-sizing: border-box; padding: 0 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px; background: rgba(26, 26, 28, 0.95); color: #f2f2f2; font: inherit; font-size: 12px; user-select: text; }
+      .moment-form input::placeholder { color: #a3a3a8; }
+      .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .mic[aria-pressed="true"] { background: #3a1716; border-color: #ff5a52; color: #ff5a52; }
       .timer { font-variant-numeric: tabular-nums; font-weight: 600; }
       .action { min-height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: #f2f2f2; color: #0c0c0d; font-weight: 600; }
@@ -51,6 +56,11 @@
     <div class="wrap">
       <div id="chips" class="chips" hidden>
         <button id="chip-llm" class="chip" title="Abrir as configurações" data-i18n-title="overlay.openSettings"></button>
+        <form id="moment-form" class="moment-form" hidden>
+          <input id="moment-note" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Anotação do momento marcado" data-i18n-aria-label="moment.noteLabel" />
+          <button type="submit" class="chip" data-i18n="moment.save">Salvar</button>
+        </form>
+        <span id="moment-status" class="visually-hidden" role="status"></span>
       </div>
       <div id="bar" class="bar" role="group" aria-label="Gravação da reunião" data-i18n-aria-label="overlay.group">
         <span class="logo" role="img" aria-label="Gravando" data-i18n-aria-label="state.recording"><span id="badge" class="badge" aria-hidden="true" hidden></span><span aria-hidden="true">REC</span></span>
@@ -59,6 +69,9 @@
           <button id="mic" class="mic" aria-pressed="false" aria-label="Mutar microfone" title="Mutar microfone">
             <svg id="mic-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path></svg>
             <svg id="mic-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" hidden><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><path d="M3 3l18 18"></path></svg>
+          </button>
+          <button id="moment" class="moment" aria-label="Marcar este momento" title="Marcar este momento" data-i18n-aria-label="moment.mark" data-i18n-title="moment.mark">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"></path></svg>
           </button>
           <svg id="speaker" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Som do PC sendo gravado" data-i18n-aria-label="overlay.systemAudio" hidden><title data-i18n="overlay.systemAudio">Som do PC sendo gravado</title><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M19 5a10 10 0 0 1 0 14"></path></svg>
         </div>

@@ -1,6 +1,7 @@
 import { reportUncaughtErrors } from '../error-reports.ts'
 import { t } from '../../shared/i18n.ts'
 import { showAppNotice } from './app-notices.ts'
+import { initLibraryAsk, loadLibraryAsk } from './ask/ask-library.ts'
 import { initBackup, loadBackupStatus } from './backup/backup.ts'
 import { initCli, loadCli } from './cli.ts'
 import { initComboboxes } from './combobox.ts'
@@ -32,6 +33,7 @@ const WIRING: StartupStep[] = [
   ['navigation', initNavigation],
   ['the meetings', initMeetings],
   ['the tasks', initTasks],
+  ['the questions about every meeting', initLibraryAsk],
   ['the preferences', initPreferences],
   ['the audio devices', initAudioDevices],
   ['the agent connection', initCli],
@@ -52,6 +54,7 @@ const LOADING: StartupStep[] = [
   ['the backup status', loadBackupStatus],
   ['the meetings', loadMeetings],
   ['the tasks', loadTasks],
+  ['the questions about every meeting', loadLibraryAsk],
 ]
 
 // One area failing, such as a preference that cannot be read, must not keep the meeting list or Record from working.

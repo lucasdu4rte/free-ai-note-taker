@@ -105,6 +105,15 @@ export function parseTranscript(text = '', speakers?: SpeakerNames): TranscriptL
     })
 }
 
+/** A time of the recording as the transcript writes it: `mm:ss`, or `h:mm:ss` from the first hour on. */
+export function formatTime(seconds: number) {
+  const s = Math.floor(seconds)
+  const hh = Math.floor(s / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
 const TIME_MARK = /^(?:(\d+):)?(\d{1,3}):([0-5]\d)$/
 const TIME_MARK_IN_TEXT = /\[((?:\d+:)?\d{1,3}:[0-5]\d)\]/g
 
@@ -187,6 +196,13 @@ export function releaseUpdate(release: GithubRelease, currentVersion: string, ar
 const megabytes = (bytes: number) => `${(bytes / 1e6).toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 
 export const downloadSize = megabytes
+
+/** For an estimate, where more digits would promise more than is known. */
+export function roughSize(bytes: number) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toLocaleString(getLocale(), { maximumFractionDigits: 1 })} GB`
+  const step = bytes >= 100e6 ? 10 : 1
+  return `${Math.max(1, Math.round(bytes / 1e6 / step) * step)} MB`
+}
 
 export function downloadProgressText({ transferred, total, bytesPerSecond }: DownloadProgress) {
   const left = Math.max(0, total - transferred)

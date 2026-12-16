@@ -89,6 +89,11 @@
       .search input { width: 100%; min-height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--group); }
       .search { display: flex; align-items: center; gap: 4px; }
       .search .icon-btn { flex-shrink: 0; margin-right: -4px; }
+      .list-card { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--group); font-size: 12px; line-height: 17px; }
+      .list-card h2 { font-size: 13px; line-height: 18px; font-weight: 600; }
+      .list-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+      .list-card .test-btn { padding: 0 11px; }
+      .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
       .list-pane.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; background: var(--sel); }
       .import-progress { flex-shrink: 0; border-bottom: 1px solid var(--border); }
       .import-progress > span { overflow-wrap: anywhere; }
@@ -159,10 +164,28 @@
       .line time { flex-shrink: 0; width: 52px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: var(--accent); }
       .line span { max-width: 72ch; }
       .line .speaker { flex: 0 0 104px; min-width: 0; margin-right: -6px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-      .line .speaker b { padding: 1px 7px; border-radius: 999px; font-weight: 600; }
-      .line .speaker.me b { background: var(--sel); color: var(--accent); }
+      .speaker-name { max-width: 100%; padding: 1px 7px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-weight: 600; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; cursor: pointer; }
+      .speaker-name:hover { box-shadow: inset 0 0 0 1px currentColor; }
+      .line .speaker.me .speaker-name { background: var(--sel); color: var(--accent); }
+      .line .speaker.participant .speaker-name { background: hsl(var(--voice-hue) 65% 45% / 0.15); color: hsl(var(--voice-hue) 60% 30%); }
+      @media (prefers-color-scheme: dark) {
+        .line .speaker.participant .speaker-name { color: hsl(var(--voice-hue) 70% 78%); }
+      }
+      .speaker-dialog { width: min(380px, calc(100vw - 48px)); padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: 0 16px 48px rgb(0 0 0 / 0.28); }
+      .speaker-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+      .speaker-dialog h2 { margin: 0 0 4px; font-size: 15px; }
+      .speaker-dialog input { width: 100%; margin: 12px 0 4px; }
+      .speaker-dialog .error { min-height: 1.4em; margin: 0; font-size: 12px; color: var(--rec); }
+      .speaker-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
       .line.playing, .line.found { --line-mark: var(--sel); margin-left: -8px; margin-right: -8px; padding: 0 8px; border-radius: 4px; background: var(--line-mark); box-shadow: 0 0 0 3px var(--line-mark); }
       .line.found { --line-mark: color-mix(in srgb, var(--warn) 22%, transparent); }
+      .moment { display: flex; align-items: baseline; gap: 14px; margin: 3px -8px; padding: 1px 8px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 16%, transparent); }
+      .moment time { flex-shrink: 0; width: 52px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: var(--accent); }
+      .moment-note { flex-grow: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+      .moment-note::before { content: '⚑'; margin-right: 6px; color: var(--warn); }
+      .moment-note.bare { font-weight: 400; color: var(--muted); }
+      .moment-remove { flex-shrink: 0; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; line-height: 1; cursor: pointer; }
+      .moment-remove:hover { color: var(--rec); }
       .time-mark { flex-shrink: 0; align-self: flex-start; padding: 0; border: 0; border-radius: 4px; background: transparent; text-align: left; }
       .time-mark time { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: var(--accent); }
       .time-mark:hover time { text-decoration: underline; }
@@ -174,6 +197,15 @@
       .ask-suggestions .test-btn { font-weight: 500; }
       .ask-waiting { color: var(--muted); }
       .ask-problem > span { flex-grow: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+      .ask-view { flex-direction: column; }
+      .ask-view .tasks-head { width: 100%; max-width: 800px; }
+      .ask-view .card, .ask-view .ask-form, .ask-view .notice { width: 100%; max-width: 760px; }
+      .card .ask-sources { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: none; margin-top: 10px; font-size: 12px; color: var(--muted); }
+      .source-mark { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; padding: 0 6px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: 12px; line-height: 19px; vertical-align: baseline; }
+      button.source-mark:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+      .source-mark.gone { background: var(--hover); color: var(--muted); }
+      .source-title { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .source-mark time { font-family: 'Cascadia Mono', Consolas, monospace; }
       .ask-form { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
       .ask-form input { flex-grow: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--group); }
 
@@ -323,6 +355,12 @@
       .text-row { flex-wrap: wrap; padding-top: 10px; padding-bottom: 12px; }
       .text-row > small { flex-basis: 100%; }
       .text-row > small:empty { display: none; }
+      .kept-voices { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+      .kept-voices:empty { display: none; }
+      .kept-voices li { display: inline-flex; align-items: center; max-width: 100%; padding-left: 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+      .kept-voices li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kept-voices button { flex-shrink: 0; width: 26px; height: 26px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; line-height: 1; cursor: pointer; }
+      .kept-voices button:hover { color: var(--rec); }
       .text-row textarea { flex-basis: 100%; min-height: 64px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; resize: vertical; }
       input.switch { appearance: none; border: 1px solid var(--border); margin: 0; position: relative; flex-shrink: 0; width: 38px; min-height: 22px; height: 22px; padding: 0; border-radius: 999px; background: var(--border); cursor: pointer; }
       .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); transition: transform 0.15s; }
@@ -331,6 +369,7 @@
       input.switch:disabled { opacity: 0.45; cursor: default; }
       .setting input.port { width: 100px; }
       .command-row { flex-wrap: wrap; padding-bottom: 12px; }
+      .command-row code.config { white-space: pre-wrap; }
       .command-row code { flex-basis: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 
       /* The recording dot keeps a slow blink even with reduced motion: it is the only cue that audio is being captured. */
@@ -357,6 +396,10 @@
           <span data-i18n="nav.tasks">Tarefas</span>
           <span id="tasks-count" class="count"></span>
         </button>
+        <button class="nav" data-view="ask">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-11.800 7L4 20l1.100-4A8 8 0 1 1 20 12Z"></path><path d="M9.800 9.700a2.300 2.300 0 1 1 3.300 2.100c-.700.400-1.100.900-1.100 1.700M12 16.500h.010"></path></svg>
+          <span data-i18n="nav.ask">Perguntar</span>
+        </button>
         <button class="nav" data-view="settings">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"></path></svg>
           <span data-i18n="nav.settings">Configurações</span>
@@ -369,11 +412,23 @@
         </div>
       </nav>
 
+      <p id="compression-announcer" class="visually-hidden" role="status"></p>
       <div id="view-meetings" class="view">
         <div class="list-pane">
           <div class="search"><input type="search" id="search" placeholder="Buscar" aria-label="Buscar reuniões" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.label" /><button type="button" id="audio-import-open" class="icon-btn" aria-label="Importar áudio ou vídeo" title="Importar áudio ou vídeo" data-i18n-aria-label="audioImport.label" data-i18n-title="audioImport.label"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M12 12v6M9 15h6"></path></svg></button></div>
           <p id="search-status" class="visually-hidden" role="status"></p>
           <div id="meetings" class="list"></div>
+          <aside id="compression-card" class="list-card" aria-label="Reuniões ainda em WAV" data-i18n-aria-label="compression.label" hidden>
+            <h2 id="compression-title"></h2>
+            <p id="compression-text"></p>
+            <p id="compression-next" class="muted"><span data-i18n="compression.offerNext">As próximas são comprimidas sozinhas.</span> <button type="button" id="compression-settings" class="link-btn" data-i18n="compression.settings">Mudar nas configurações</button></p>
+            <div class="list-card-actions">
+              <button type="button" id="compression-start" class="test-btn primary-btn" data-i18n="compression.start">Comprimir</button>
+              <button type="button" id="compression-keep" class="test-btn" data-i18n="compression.keep">Manter em WAV</button>
+              <button type="button" id="compression-stop" class="test-btn" data-i18n="compression.stop">Parar</button>
+              <button type="button" id="compression-close" class="test-btn" data-i18n="compression.close">Fechar</button>
+            </div>
+          </aside>
         </div>
         <div class="detail">
           <p id="no-meeting" class="empty" data-i18n="meetings.empty">Nenhuma reunião ainda. Clique em Gravar quando a chamada começar.</p>
@@ -442,6 +497,23 @@
         <div id="tasks" class="panel"></div>
       </div>
 
+      <div id="view-ask" class="view ask-view" hidden>
+        <header class="tasks-head">
+          <h1 data-i18n="askAll.title">Perguntar às reuniões</h1>
+          <button type="button" id="ask-all-clear" class="icon-btn" aria-label="Apagar estas perguntas e respostas" title="Apagar estas perguntas e respostas" data-i18n-aria-label="askAll.clear" data-i18n-title="askAll.clear" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"></path></svg>
+          </button>
+        </header>
+        <div class="panel ask">
+          <div id="ask-all-log" class="ask-log" role="log" aria-label="Perguntas e respostas" data-i18n-aria-label="ask.log"></div>
+          <form id="ask-all-form" class="ask-form">
+            <input id="ask-all-input" type="text" autocomplete="off" placeholder="Pergunte algo sobre as suas reuniões" aria-label="Pergunta sobre todas as reuniões" data-i18n-placeholder="askAll.placeholder" data-i18n-aria-label="askAll.label" />
+            <button type="submit" id="ask-all-send" class="test-btn primary-btn" data-i18n="ask.send">Perguntar</button>
+            <button type="button" id="ask-all-cancel" class="test-btn" data-i18n="action.cancel" hidden>Cancelar</button>
+          </form>
+        </div>
+      </div>
+
       <div id="view-settings" class="view settings" hidden>
         <nav class="subnav" aria-label="Seções das configurações" data-i18n-aria-label="settings.sections">
           <h1 data-i18n="settings.title">Configurações</h1>
@@ -485,6 +557,11 @@
               <label class="setting"><span data-i18n="keepRunning.label">Continuar rodando ao fechar a janela<small data-i18n="keepRunning.hint">Fica um ícone na bandeja (barra de menus no Mac) e o atalho segue funcionando. Para encerrar, use Sair nesse ícone</small></span><input type="checkbox" id="keep-running" class="switch" role="switch" /></label>
               <div class="setting"><span data-i18n="mic.label">Microfone<small id="mic-hint">Escolha o mesmo microfone que você usa na reunião</small></span><select id="mic-device" aria-label="Microfone" data-i18n-aria-label="mic.label"></select></div>
               <label class="setting"><span data-i18n="userName.label">Seu nome<small data-i18n="userName.hint">Aparece nas suas falas, na transcrição e no resumo. Em branco, elas ficam como "Eu"</small></span><input id="user-name" maxlength="40" autocomplete="off" spellcheck="false" /></label>
+              <label class="setting"><span data-i18n="participants.label">Separar os participantes pela voz<small data-i18n="participants.hint">Com a transcrição local, cada pessoa do outro lado aparece como "Participante 1", "Participante 2", e você dá o nome de cada uma na transcrição. Baixa 46 MB na primeira vez e o processamento leva um pouco mais</small></span><input type="checkbox" id="tell-participants-apart" class="switch" role="switch" /></label>
+              <label class="setting"><span data-i18n="voices.label">Reconhecer quem você já nomeou<small data-i18n="voices.hint">Guarda neste computador uma medida da voz dos participantes e, depois que você dá o nome de um deles, usa esse nome nas próximas reuniões. Não vai para o backup nem para os serviços de IA. Avise as pessoas: a voz identifica quem fala</small></span><input type="checkbox" id="recognize-voices" class="switch" role="switch" /></label>
+              <div id="kept-voices-row" class="setting text-row" hidden><span data-i18n="voices.kept">Vozes guardadas<small id="kept-voices-hint"></small></span><button type="button" id="forget-all-voices" class="test-btn" data-i18n="voices.forgetAll">Esquecer todas</button><ul id="kept-voices" class="kept-voices" aria-label="Vozes guardadas" data-i18n-aria-label="voices.kept"></ul></div>
+              <label class="setting"><span data-i18n="compressAudio.label">Comprimir o áudio depois de transcrever<small data-i18n="compressAudio.hint">Vale para as próximas reuniões. Cada hora passa de ~115 MB para ~11 MB e a gravação original (WAV) é apagada</small></span><input type="checkbox" id="compress-audio" class="switch" role="switch" /></label>
+              <div id="compression-row" class="setting" hidden><span data-i18n="compression.label">Reuniões ainda em WAV<small id="compression-hint"></small></span><button type="button" id="compression-row-start" class="test-btn">Comprimir</button><button type="button" id="compression-row-stop" class="test-btn" data-i18n="compression.stop" hidden>Parar</button></div>
               <div id="output-row" class="setting" hidden><span data-i18n="output.label">Som do PC<small id="output-hint"></small></span><button type="button" id="open-sound-settings" class="test-btn" data-i18n="output.open">Abrir som do Windows</button></div>
             </div>
           </section>
@@ -514,6 +591,9 @@
               <label class="setting"><span data-i18n="cli.command">Comando free-ai-notes<small id="cli-command-result" role="status"></small></span><input type="checkbox" id="cli-command" class="switch" role="switch" /></label>
               <label class="setting cli-option"><span data-i18n="cli.skill">Skill do Claude Code<small id="cli-skill-result" role="status"></small></span><input type="checkbox" id="cli-skill" class="switch" role="switch" /></label>
               <div id="cli-wsl-row" class="setting command-row"><span data-i18n="cli.wsl">Comando no WSL<small data-i18n="cli.wslHint">Cole uma vez no terminal do WSL. Instala o comando e a skill lá</small></span><button type="button" class="test-btn" data-copy="cli-wsl-command" data-i18n="action.copy">Copiar</button><code id="cli-wsl-command"></code></div>
+            </div>
+            <div id="mcp-group" class="group" hidden>
+              <div class="setting command-row"><span data-i18n="mcp.label">Servidor MCP<small data-i18n="mcp.hint">Para apps de IA sem terminal, como o Claude Desktop e o Cursor, lerem as reuniões. Cole nas configurações de servidores MCP do app. Só leitura, e funciona com este app fechado</small></span><button type="button" class="test-btn" data-copy="mcp-config" data-i18n="action.copy">Copiar</button><code id="mcp-config" class="config"></code></div>
             </div>
           </section>
           <section data-page="about" hidden>
@@ -569,6 +649,18 @@
         <button type="button" id="restore-dismiss" class="test-btn" data-i18n="action.cancel">Cancelar</button>
         <button type="button" id="restore-confirm" class="test-btn primary-btn"></button>
       </footer>
+    </dialog>
+    <dialog id="speaker-dialog" class="speaker-dialog" aria-labelledby="speaker-title" aria-describedby="speaker-hint">
+      <form id="speaker-form">
+        <h2 id="speaker-title"></h2>
+        <p id="speaker-hint" class="muted" data-i18n="speaker.hint">O nome vale para todas as falas dessa pessoa nesta reunião. Com o nome de alguém que já está na reunião, as falas das duas se juntam.</p>
+        <input id="speaker-name" autocomplete="off" spellcheck="false" aria-labelledby="speaker-title" />
+        <p id="speaker-error" class="error" role="alert"></p>
+        <footer>
+          <button type="button" id="speaker-cancel" class="test-btn" data-i18n="action.cancel">Cancelar</button>
+          <button type="submit" class="test-btn primary-btn" data-i18n="speaker.save">Salvar nome</button>
+        </footer>
+      </form>
     </dialog>
     <script type="module" src="renderer.js"></script>
   </body>

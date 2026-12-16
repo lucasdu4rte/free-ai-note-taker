@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -10,7 +11,7 @@ import type { ElectronApplication, Page } from 'playwright-core'
 import { HEADER_BYTES, SAMPLE_RATE, encodeWav, wavHeader } from '../../src/main/processing/wav.ts'
 import { ACTIVITY_FRAME_SAMPLES, decodeActivityTrack } from '../../src/shared/activity-track.ts'
 import { MESSAGES } from '../../src/shared/messages.ts'
-import type { Settings } from '../../src/shared/types.ts'
+import type { CompressionStatus, Settings } from '../../src/shared/types.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
 const MEETING_ID = '2026-01-15 10-00-00'
@@ -18,6 +19,8 @@ const MEETING_TITLE = 'Planejamento do trimestre'
 const SUMMARY = `# ${MEETING_TITLE}\n\n## Resumo\n\n- Orçamento aprovado para o trimestre.\n\n## Tarefas\n\n- [ ] Ana: enviar a proposta revisada\n`
 const TRANSCRIPT = '[00:00] Vamos começar pelo orçamento.\n[00:12] O orçamento foi aprovado.\n'
 const SETTINGS_PAGES = ['transcription', 'llm', 'recording', 'backup', 'appearance', 'agents', 'about']
+// A player in this state holds no file, so it cannot go back to read one that was deleted.
+const HAVE_NOTHING = 0
 const FAKE_API_KEY = 'sk-proj-e2eFakeKeyZx9mQ2vL7kT4bN8cR1wY6uE3aS5dF0gH2jK4lP7o'
 
 let home: string
@@ -102,6 +105,7 @@ test('plays the audio from a time mark, which is plain text while the meeting ha
   fs.rmSync(audio)
   await reopenMeeting()
   await page.locator('#player').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate("document.querySelector('#player').readyState"), HAVE_NOTHING)
 })
 
 test('searches what was said in every meeting, without needing the accents, and opens the line found', async () => {
@@ -228,6 +232,24 @@ test('fills every settings page with what the main process answers', async () =>
   assert.equal(await page.locator('#save-state').isHidden(), true)
 })
 
+test('shows settings for an AI app that start a server reading the meetings over the Model Context Protocol', async () => {
+  const { command, args, env } = JSON.parse((await page.locator('#mcp-config').textContent()) ?? '{}').mcpServers['free-ai-notes']
+  const requests = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_meetings', arguments: {} } },
+  ]
+
+  const written = execFileSync(command, args, { env: { ...process.env, ...env }, input: requests.map((request) => `${JSON.stringify(request)}\n`).join(''), encoding: 'utf8' })
+
+  const [started, listed] = written
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.equal(started.result.serverInfo.name, 'free-ai-notes')
+  assert.equal(listed.result.isError, false)
+  assert.ok(JSON.parse(listed.result.content[0].text).some((meeting: { id: string }) => meeting.id === MEETING_ID))
+})
+
 test('offers to copy the diagnostics and to open the logs folder on the About page', async () => {
   await page.locator('button[data-page="about"]').click()
   await page.locator('#copy-diagnostics').waitFor({ state: 'visible' })
@@ -282,8 +304,15 @@ test('keeps the recording overlay hidden until a recording starts', async () => 
   assert.equal(overlayIsVisible, false)
 })
 
+// The audio test deletes the file under a player that has it open, and Chromium logs each read it still tries
+// before the app lets go of the file. That the app does let go is checked there.
+const isReadOfTheDeletedAudio = (error: string) => error.startsWith('Failed to load resource: net::ERR_FILE_NOT_FOUND') && error.endsWith(`/${encodeURIComponent(MEETING_ID)}/audio.wav`)
+
 test('runs without script errors', () => {
-  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(
+    pageErrors.filter((error) => !isReadOfTheDeletedAudio(error)),
+    [],
+  )
 })
 
 async function launchedIn(folder: string, check: (window: Page, startupErrors: string[]) => Promise<void>) {
@@ -292,7 +321,13 @@ async function launchedIn(folder: string, check: (window: Page, startupErrors: s
     const window = await mainWindow(launched)
     const startupErrors: string[] = []
     collectErrors(window, startupErrors)
-    // The first load may have reported its errors before anyone listened, so the window starts over.
+    // The first load may have reported its errors before anyone listened, or still log them before the reload commits.
+    const clearBeforeReload = (frame: ReturnType<Page['mainFrame']>) => {
+      if (frame !== window.mainFrame()) return
+      startupErrors.length = 0
+      window.off('framenavigated', clearBeforeReload)
+    }
+    window.on('framenavigated', clearBeforeReload)
     await window.reload()
     await check(window, startupErrors)
   } finally {
@@ -351,9 +386,10 @@ test('still lists the meetings and readies Record when one area of the window ca
     assert.match((await window.locator('#app-version').textContent()) ?? '', /\d+\.\d+\.\d+/)
     assert.notEqual(await window.locator('#shortcut-setting').textContent(), '')
     assert.ok((await window.locator('#transcription-list .provider').count()) > 0)
-    assert.equal(await window.locator('#app-notices .notice').count(), 1)
-    assert.equal(startupErrors.length, 1)
-    assert.match(startupErrors.join(), /^Could not load the preferences:/)
+    const notices = await window.locator('#app-notices .notice').allTextContents()
+    assert.equal(startupErrors.length, 1, startupErrors.join('\n'))
+    assert.match(startupErrors[0], /^Could not load the preferences:/)
+    assert.equal(notices.length, 1, notices.join('\n'))
   })
 })
 
@@ -408,6 +444,133 @@ test('shows who said each line of the transcript, and keeps it when copying, sea
     await window.locator('#tab-transcript').click()
     await window.locator('#panel-transcript').getByText('O orçamento foi aprovado.').waitFor()
     assert.equal(await window.locator('#panel-transcript .speaker').count(), 0)
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
+const VOICES_ID = '2026-01-19 10-00-00'
+const VOICES_TRANSCRIPT = '[00:00] Lucas: Quem envia a proposta?\n[00:05] Participante 1: Eu envio até sexta.\n[00:09] Participante 2: Eu reviso na segunda.\n[00:14] Participante 1: Combinado.\n'
+const VOICES_SUMMARY = '# Proposta\n\n## Próximos passos\n\n- [ ] Participante 1: enviar a proposta\n- [ ] Participante 2: revisar a proposta\n'
+
+function homeWithParticipants() {
+  const folder = homeWithOneMeeting()
+  const dir = meetingDirIn(folder, VOICES_ID)
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, 'transcricao.md'), VOICES_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'transcricao-bruta.md'), VOICES_TRANSCRIPT)
+  fs.writeFileSync(path.join(dir, 'resumo.md'), VOICES_SUMMARY)
+  fs.writeFileSync(path.join(dir, 'falantes.json'), JSON.stringify({ me: 'Lucas', others: 'Participantes', p1: 'Participante 1', p2: 'Participante 2' }))
+  return folder
+}
+
+/** The app's texts in the language the window is showing, which follows the system's. */
+async function textsShown(window: Page) {
+  const messages: Record<string, Record<string, string>> = MESSAGES
+  return messages[(await window.evaluate('document.documentElement.lang')) as string]
+}
+
+async function renameSpeaker(window: Page, text: Record<string, string>, current: string, name: string) {
+  const dialog = window.locator('#speaker-dialog')
+  const rename = window.locator('#panel-transcript .line .speaker').getByRole('button', { name: text['speaker.rename'].replace('{name}', current) })
+  await rename.first().click()
+  assert.equal(await dialog.locator('#speaker-title').textContent(), text['speaker.whoIs'].replace('{name}', current))
+  assert.equal(await dialog.locator('#speaker-name').inputValue(), current)
+  await dialog.locator('#speaker-name').fill(name)
+  await dialog.locator('#speaker-name').press('Enter')
+}
+
+test('names each participant told apart by voice, and gives one a name from the transcript', async () => {
+  const home = homeWithParticipants()
+  const saved = (file: string) => fs.readFileSync(path.join(meetingDirIn(home, VOICES_ID), file), 'utf8')
+  await launchedIn(home, async (window, startupErrors) => {
+    const names = window.locator('#panel-transcript .line .speaker')
+    const dialog = window.locator('#speaker-dialog')
+    const text = await textsShown(window)
+    const renameTo = (current: string, name: string) => renameSpeaker(window, text, current, name)
+    await window.locator('#tab-transcript').click()
+    await names.first().waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Participante 1', 'Participante 2', 'Participante 1'])
+    assert.deepEqual(await names.evaluateAll((tags) => tags.map((tag) => tag.className)), ['speaker me', 'speaker participant', 'speaker participant', 'speaker participant'])
+    const hues = (await window.evaluate("[...document.querySelectorAll('#panel-transcript .line .speaker')].map((tag) => tag.style.getPropertyValue('--voice-hue'))")) as string[]
+    assert.ok(hues[1] && hues[1] === hues[3] && hues[1] !== hues[2] && hues[0] === '', hues.join())
+
+    await renameTo('Participante 1', '   ')
+    await dialog.locator('#speaker-error').getByText(text['error.invalidSpeakerName']).waitFor()
+    await dialog.locator('#speaker-cancel').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(saved('transcricao.md'), VOICES_TRANSCRIPT)
+
+    await renameTo('Participante 1', 'Ana Souza')
+    await names.getByText('Ana Souza').first().waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Ana Souza', 'Participante 2', 'Ana Souza'])
+    assert.equal(saved('transcricao.md'), VOICES_TRANSCRIPT.replaceAll('Participante 1:', 'Ana Souza:'))
+    assert.equal(saved('transcricao-bruta.md'), VOICES_TRANSCRIPT.replaceAll('Participante 1:', 'Ana Souza:'))
+    assert.equal(saved('resumo.md'), VOICES_SUMMARY.replace('Participante 1', 'Ana Souza'))
+    await window.locator('#tab-summary').click()
+    await window.locator('#panel-summary').getByText('Ana Souza: enviar a proposta').waitFor()
+
+    await window.locator('#tab-transcript').click()
+    await renameTo('Participante 2', 'ana souza')
+    await dialog.waitFor({ state: 'hidden' })
+    await window.locator('#panel-transcript').getByText('Eu reviso na segunda.').waitFor()
+    assert.deepEqual(await names.allTextContents(), ['Lucas', 'Ana Souza', 'Ana Souza', 'Ana Souza'])
+    assert.deepEqual(JSON.parse(saved('falantes.json')), { me: 'Lucas', others: 'Participantes', p1: 'Ana Souza' })
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
+test('keeps the voice of a participant given a name only when asked to, shows whose voices are kept and forgets them', async () => {
+  const home = homeWithParticipants()
+  const voicesDir = path.join(home, 'userData', 'voices')
+  const knownFile = path.join(voicesDir, 'known.json')
+  fs.mkdirSync(path.join(voicesDir, 'meetings'), { recursive: true })
+  fs.writeFileSync(path.join(voicesDir, 'meetings', `${VOICES_ID}.json`), JSON.stringify({ p1: [1, 0], p2: [0, 1] }))
+  await launchedIn(home, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    const names = window.locator('#panel-transcript .line .speaker')
+    const keptRow = window.locator('#kept-voices-row')
+    const keptNames = window.locator('#kept-voices li span')
+    const openRecordingSettings = async () => {
+      await window.locator('button[data-view="settings"]').click()
+      await window.locator('button[data-page="recording"]').click()
+    }
+    const nameInTranscript = async (current: string, name: string) => {
+      await window.locator('button[data-view="meetings"]').click()
+      await window.locator('#tab-transcript').click()
+      await renameSpeaker(window, text, current, name)
+      await names.getByText(name).first().waitFor()
+    }
+    const recognizes = async () => ((await window.evaluate('window.api.getSettings()')) as Settings).recognizeVoices
+    window.on('dialog', (asked) => asked.accept())
+
+    await nameInTranscript('Participante 1', 'Ana Souza')
+    assert.equal(fs.existsSync(knownFile), false)
+
+    await openRecordingSettings()
+    await keptRow.waitFor()
+    assert.equal(await window.locator('#kept-voices-hint').textContent(), text['voices.keptHint'].replace('{count}', '1'))
+    assert.equal(await keptNames.count(), 0)
+    assert.equal(await window.locator('#recognize-voices').isChecked(), false)
+    await window.locator('#recognize-voices').check()
+    for (let waited = 0; waited < 5000 && !(await recognizes()); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(await recognizes(), true)
+
+    await nameInTranscript('Participante 2', 'Bruno Lima')
+    assert.deepEqual(JSON.parse(fs.readFileSync(knownFile, 'utf8')), [{ name: 'Bruno Lima', prints: [[0, 1]] }])
+
+    await openRecordingSettings()
+    await keptNames.getByText('Bruno Lima').waitFor()
+    assert.deepEqual(await keptNames.allTextContents(), ['Bruno Lima'])
+    await window.getByRole('button', { name: text['voices.forget'].replace('{name}', 'Bruno Lima') }).click()
+    await keptNames.first().waitFor({ state: 'detached' })
+    assert.deepEqual(JSON.parse(fs.readFileSync(knownFile, 'utf8')), [])
+
+    await window.locator('#tell-participants-apart').uncheck()
+    assert.equal(await window.locator('#recognize-voices').isDisabled(), true)
+
+    await window.locator('#forget-all-voices').click()
+    await keptRow.waitFor({ state: 'hidden' })
+    assert.equal(fs.existsSync(voicesDir), false)
     assert.deepEqual(startupErrors, [])
   })
 })
@@ -493,6 +656,256 @@ test('records next to the audio which source was heard when: the microphone firs
     await recorder.close()
     fs.rmSync(recordingHome, { recursive: true, force: true })
   }
+})
+
+const SECONDS_BEFORE_MARKING = 1.5
+const SECONDS_TO_KEEP_A_RECORDING = 3.5
+
+test('marks moments from the recording bar while recording, one of them with a note', { skip: process.platform === 'linux' && 'no system audio capture' }, async (context) => {
+  const recordingHome = homeWithOneMeeting()
+  const recorder = await launch(recordingHome)
+  const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+  try {
+    const window = await mainWindow(recorder)
+    const errors: string[] = []
+    collectErrors(window, errors)
+    await window.locator('#meetings').getByText(MEETING_TITLE).waitFor()
+    if (!(await window.evaluate(AUDIO_CLOCK_RUNS))) return context.skip('this machine has no audio clock to record with')
+    await recorder.evaluate(({ systemPreferences }) => {
+      systemPreferences.askForMediaAccess = async () => true
+    })
+    await window.evaluate(SOURCES_HEARD_IN_TURN)
+    const bar = recorder.windows().find((each) => each.url().includes('overlay.html'))
+    assert.ok(bar)
+    collectErrors(bar, errors)
+
+    await window.locator('#record').click()
+    await window.locator('#record.on').waitFor()
+    await wait(SECONDS_BEFORE_MARKING)
+    await bar.locator('#moment').click()
+    await bar.locator('#moment-note').waitFor()
+    assert.equal(await bar.locator('#chip-llm').isVisible(), false)
+    await bar.locator('#moment-note').pressSequentially('  decisão do   orçamento ')
+    await bar.locator('#moment-note').press('Enter')
+    await bar.locator('#moment-form').waitFor({ state: 'hidden' })
+    await bar.locator('#chip-llm').waitFor()
+
+    await bar.locator('#moment').click()
+    await bar.locator('#moment-note').waitFor()
+    await bar.locator('#moment-note').press('Escape')
+    await bar.locator('#moment-form').waitFor({ state: 'hidden' })
+    await wait(SECONDS_TO_KEEP_A_RECORDING - SECONDS_BEFORE_MARKING)
+    // Stopping from the button would go on to transcribe, and that downloads the speech models.
+    const id = (await window.evaluate('window.api.stopRecording()')) as string
+
+    const moments = JSON.parse(fs.readFileSync(path.join(meetingDirIn(recordingHome, id), 'momentos.json'), 'utf8')) as { seconds: number; note: string }[]
+    assert.deepEqual(
+      moments.map((moment) => moment.note),
+      ['decisão do orçamento', ''],
+    )
+    assert.ok(
+      moments.every((moment) => moment.seconds >= 1 && moment.seconds <= SECONDS_TO_KEEP_A_RECORDING),
+      JSON.stringify(moments),
+    )
+    assert.deepEqual(errors, [])
+  } finally {
+    await recorder.close()
+    fs.rmSync(recordingHome, { recursive: true, force: true })
+  }
+})
+
+function homeWithMoments() {
+  const folder = homeWithOneMeeting()
+  const dir = meetingDirIn(folder, MEETING_ID)
+  fs.writeFileSync(path.join(dir, 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 60)))
+  fs.writeFileSync(
+    path.join(dir, 'momentos.json'),
+    JSON.stringify([
+      { seconds: 5, note: '' },
+      { seconds: 40, note: 'orçamento fechado' },
+    ]),
+  )
+  return folder
+}
+
+test('shows each marked moment after the line it was marked in, plays it from a little before and removes it', async () => {
+  const home = homeWithMoments()
+  const savedMoments = () => path.join(meetingDirIn(home, MEETING_ID), 'momentos.json')
+  await launchedIn(home, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    const rows = () =>
+      window.evaluate("[...document.querySelectorAll('#panel-transcript .card > *')].map((row) => row.className + ': ' + row.querySelector('.moment-note, span:last-of-type').textContent)") as Promise<
+        string[]
+      >
+    window.on('dialog', (asked) => asked.accept())
+    await window.locator('#tab-transcript').click()
+    await window.locator('#panel-transcript .moment').first().waitFor()
+    assert.deepEqual(await rows(), ['line: Vamos começar pelo orçamento.', `moment: ${text['moment.label']}`, 'line: O orçamento foi aprovado.', 'moment: orçamento fechado'])
+
+    await window.getByRole('button', { name: text['moment.playFrom'].replace('{time}', '00:40') }).click()
+    await window.locator('#panel-transcript .line.playing').getByText('O orçamento foi aprovado.').waitFor()
+    const [playingAt, paused] = (await window.evaluate("[document.querySelector('#player').currentTime, document.querySelector('#player').paused]")) as [number, boolean]
+    assert.ok(playingAt >= 25 && playingAt < 40 && !paused, `at ${playingAt}, paused ${paused}`)
+    await window.evaluate("document.querySelector('#player').pause()")
+
+    await window.getByRole('button', { name: text['moment.remove'].replace('{time}', '00:05') }).click()
+    await window.locator('#panel-transcript .moment').nth(1).waitFor({ state: 'detached' })
+    assert.deepEqual(JSON.parse(fs.readFileSync(savedMoments(), 'utf8')), [{ seconds: 40, note: 'orçamento fechado' }])
+
+    await window.getByRole('button', { name: text['moment.remove'].replace('{time}', '00:40') }).click()
+    await window.locator('#panel-transcript .moment').waitFor({ state: 'detached' })
+    assert.equal(fs.existsSync(savedMoments()), false)
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
+const COMPRESSED_ID = '2026-01-20 10-00-00'
+const UNTRANSCRIBED_ID = '2026-01-21 10-00-00'
+const BEEPS = 75
+
+function beepingWav() {
+  const samples = new Float32Array(BEEPS * SAMPLE_RATE)
+  for (let at = 0; at < samples.length; at++) if (at % SAMPLE_RATE < SAMPLE_RATE / 10) samples[at] = 0.5 * Math.sin((2 * Math.PI * 440 * at) / SAMPLE_RATE)
+  return encodeWav(samples)
+}
+
+function homeWithAudioToCompress() {
+  const folder = homeWithOneMeeting()
+  seedTranscribedMeeting(folder, COMPRESSED_ID)
+  fs.writeFileSync(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav'), beepingWav())
+  fs.mkdirSync(meetingDirIn(folder, UNTRANSCRIBED_ID))
+  fs.writeFileSync(path.join(meetingDirIn(folder, UNTRANSCRIBED_ID), 'audio.wav'), beepingWav())
+  // Transcribing stops at this file, after the WAV is back and without downloading any model.
+  fs.mkdirSync(path.join(folder, 'userData', 'models'), { recursive: true })
+  fs.writeFileSync(path.join(folder, 'userData', 'models', 'silero_vad.onnx'), 'not a model')
+  fs.writeFileSync(
+    path.join(folder, 'userData', 'settings.json'),
+    JSON.stringify({ transcription: { provider: 'custom', baseURL: 'http://127.0.0.1:9', model: 'fake', apiKey: 'k' }, llm: { provider: 'ollama' } }),
+  )
+  return folder
+}
+
+test('compresses the audio of a transcribed meeting, which still plays from its time marks and can be transcribed again', async () => {
+  const folder = homeWithAudioToCompress()
+  fs.writeFileSync(meetingsToCompress(folder), JSON.stringify({ ids: [COMPRESSED_ID, UNTRANSCRIBED_ID] }))
+  const has = (id: string, name: string) => fs.existsSync(path.join(meetingDirIn(folder, id), name))
+  await launchedIn(folder, async (window, startupErrors) => {
+    await waitUntil(() => has(COMPRESSED_ID, 'audio.opus') && !has(COMPRESSED_ID, 'audio.wav'), 'the meeting to be compressed')
+    assert.deepEqual([has(UNTRANSCRIBED_ID, 'audio.wav'), has(UNTRANSCRIBED_ID, 'audio.opus')], [true, false])
+    assert.ok(fs.statSync(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.opus')).size < beepingWav().length / 5)
+
+    await window.evaluate("document.querySelector('#meetings .row:nth-child(2)').click()")
+    await window.locator('#tab-transcript').click()
+    await window.locator('#panel-transcript .time-mark[aria-label*="00:12"]').click()
+    await window.locator('#panel-transcript .line.playing').getByText('O orçamento foi aprovado.').waitFor()
+    const [at, duration] = (await window.evaluate("[document.querySelector('#player').currentTime, document.querySelector('#player').duration]")) as [number, number]
+    assert.ok(at >= 12 && at < 20, `plays from 12 s, not from ${at}`)
+    assert.ok(Math.abs(duration - BEEPS) < 0.1, `plays for ${duration} s`)
+    await window.evaluate("document.querySelector('#player').pause()")
+    assert.deepEqual(startupErrors, [])
+
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(COMPRESSED_ID)}, 'transcribe').catch(() => {})`)
+    assertBeepsKeepTheirPace(meetingSamples(folder, COMPRESSED_ID), 'the WAV brought back')
+    assert.equal(has(COMPRESSED_ID, 'audio.opus'), true)
+  })
+})
+
+const meetingsToCompress = (folder: string) => path.join(folder, 'userData', 'audio-to-compress.json')
+const audioOf = (folder: string, id: string) => fs.readdirSync(meetingDirIn(folder, id)).filter((name) => name.startsWith('audio.'))
+
+async function openRecordingSettings(window: Page) {
+  await window.locator('button[data-view="settings"]').click()
+  await window.locator('button[data-page="recording"]').click()
+}
+
+test('leaves the meetings from before as WAV until asked to compress them in the settings', async () => {
+  const folder = homeWithAudioToCompress()
+  await launchedIn(folder, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    await openRecordingSettings(window)
+    await window.locator('#compression-hint').getByText(text['compression.waiting.one'].replace('{size}', '2 MB')).waitFor()
+    assert.equal(await window.locator('#compress-audio').isChecked(), true)
+    assert.equal(await window.evaluate('window.api.audioConversion.nextToCompress()'), null)
+    assert.deepEqual(audioOf(folder, COMPRESSED_ID), ['audio.wav'])
+    await window.locator('button[data-view="meetings"]').click()
+    assert.equal(await window.locator('#compression-card').isVisible(), false)
+
+    await openRecordingSettings(window)
+    await window.locator('#compression-row-start').click()
+    await window.locator('#compression-hint').getByText(text['compression.done.one'].replace('{size}', '2 MB')).waitFor()
+    assert.deepEqual([audioOf(folder, COMPRESSED_ID), audioOf(folder, UNTRANSCRIBED_ID)], [['audio.opus'], ['audio.wav']])
+    assert.deepEqual(startupErrors, [])
+
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(UNTRANSCRIBED_ID)}, 'transcribe').catch(() => {})`)
+    assert.deepEqual(JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids, [UNTRANSCRIBED_ID])
+    await window.locator('#compress-audio').uncheck()
+    await waitUntil(() => JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids.length === 0, 'turning it off to empty the line')
+    await window.evaluate(`window.api.processMeeting(${JSON.stringify(UNTRANSCRIBED_ID)}, 'transcribe').catch(() => {})`)
+    assert.deepEqual(JSON.parse(fs.readFileSync(meetingsToCompress(folder), 'utf8')).ids, [])
+  })
+})
+
+test('says which meetings could not be compressed, and leaves them as they were', async () => {
+  const folder = homeWithAudioToCompress()
+  const wav = path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav')
+  const recording = fs.readFileSync(wav)
+  fs.writeFileSync(wav, 'not a recording')
+  await launchedIn(folder, async (window) => {
+    const text = await textsShown(window)
+    const hint = window.locator('#compression-hint')
+    await openRecordingSettings(window)
+    await window.locator('#compression-row-start').click()
+    await hint.getByText(text['compression.failed.one']).waitFor()
+    assert.equal(await window.locator('#compression-row-start').textContent(), text['step.retry'])
+    assert.equal(fs.readFileSync(wav, 'utf8'), 'not a recording')
+
+    fs.writeFileSync(wav, recording)
+    await window.locator('#compression-row-start').click()
+    await waitUntil(() => audioOf(folder, COMPRESSED_ID).join() === 'audio.opus', 'the second try to compress it')
+    await hint.getByText(text['compression.failed.one']).waitFor({ state: 'detached' })
+  })
+})
+
+// An hour of silence that takes no room on the disk.
+function makeItAnHourLong(wav: string) {
+  const bytes = 3600 * SAMPLE_RATE * 2
+  fs.writeFileSync(wav, wavHeader(bytes))
+  fs.truncateSync(wav, HEADER_BYTES + bytes)
+}
+
+test('offers once, beside the list, to compress the meetings from before, which can be stopped or turned down', async () => {
+  const folder = homeWithAudioToCompress()
+  makeItAnHourLong(path.join(meetingDirIn(folder, COMPRESSED_ID), 'audio.wav'))
+  const unfinished = () => fs.readdirSync(path.dirname(meetingDirIn(folder, COMPRESSED_ID))).filter((name) => name.startsWith('.audio-conversion-'))
+  await launchedIn(folder, async (window, startupErrors) => {
+    const text = await textsShown(window)
+    const card = window.locator('#compression-card')
+    await card.getByText(text['compression.offerTitle'].replace('{size}', '100 MB')).waitFor()
+    assert.equal(await window.locator('#compression-keep').isVisible(), true)
+
+    await window.locator('#compression-start').focus()
+    await window.keyboard.press('Enter')
+    await card.getByText(text['compression.running.one']).waitFor()
+    await waitUntil(() => unfinished().length === 1, 'the compression to start')
+    assert.equal(await window.evaluate('document.activeElement.id'), 'compression-stop')
+    await window.keyboard.press('Enter')
+    await card.waitFor({ state: 'hidden' })
+    assert.deepEqual([audioOf(folder, COMPRESSED_ID), unfinished()], [['audio.wav'], []])
+
+    await openRecordingSettings(window)
+    assert.equal(await window.locator('#compression-row-start').isVisible(), true)
+
+    fs.rmSync(meetingsToCompress(folder))
+    await window.reload()
+    await window.locator('#compression-keep').click()
+    await card.waitFor({ state: 'hidden' })
+    await window.reload()
+    await window.locator('#meetings .row').first().waitFor()
+    assert.equal(((await window.evaluate('window.api.audioConversion.status()')) as CompressionStatus).offer, false)
+    assert.equal(await card.isVisible(), false)
+    assert.deepEqual(audioOf(folder, COMPRESSED_ID), ['audio.wav'])
+    assert.deepEqual(startupErrors, [])
+  })
 })
 
 const AUDIO_FIXTURES = path.join(ROOT, 'test', 'fixtures', 'audio')
@@ -765,7 +1178,7 @@ const ANSWER = '- Sim, o orçamento foi aprovado [00:12].'
 // meeting and a fixed summary for everything else. While `silent`, it takes the requests and never answers, like a service
 // that is slow when the app gets closed.
 async function fakeAiService() {
-  const service = { silent: false, requests: [] as string[], instructions: [] as string[], questions: [] as string[], url: '', close }
+  const service = { silent: false, answer: (() => ANSWER) as (request: string) => string, requests: [] as string[], instructions: [] as string[], questions: [] as string[], url: '', close }
   const unanswered: http.ServerResponse[] = []
   const server = http.createServer((request, response) => {
     // The settings page asks the service which models it has.
@@ -781,7 +1194,7 @@ async function fakeAiService() {
       else service.requests.push(isReview ? 'review' : 'summary')
       if (service.silent) return unanswered.push(response)
       const written = isReview ? messages[1].content : `# ${RESUMED_TITLE}\n\n## Resumo\n\n- Retomada.\n`
-      response.end(JSON.stringify({ choices: [{ message: { content: isQuestion ? ANSWER : written } }] }))
+      response.end(JSON.stringify({ choices: [{ message: { content: isQuestion ? service.answer(messages[1].content) : written } }] }))
     })
   })
   function close() {
@@ -935,6 +1348,107 @@ test('answers a question about the meeting with a time mark that plays, keeps it
       assert.equal(await window.locator('#ask-log h2').count(), 0)
       assert.equal(await window.locator('#ask-clear').isHidden(), true)
       assert.equal(fs.existsSync(questionsFile), false)
+    } finally {
+      await nextStart.close()
+    }
+  } finally {
+    ai.close()
+    fs.rmSync(askHome, { recursive: true, force: true })
+  }
+})
+
+const SECOND_MEETING_ID = '2026-01-18 14-00-00'
+const SECOND_MEETING_TITLE = 'Revisão do contrato'
+const SECOND_MEETING_SUMMARY = `# ${SECOND_MEETING_TITLE}\n\n## Decisões\n\n- Contrato segue para assinatura do orçamento.\n`
+const SECOND_MEETING_TRANSCRIPT = '[00:00] Bruno: O contrato do orçamento está pronto para assinatura.\n'
+
+test('answers a question across meetings, opens cited meetings and moments, marks deleted ones and clears them', async () => {
+  const ai = await fakeAiService()
+  const askHome = homeWithOneMeeting()
+  const secondDir = meetingDirIn(askHome, SECOND_MEETING_ID)
+  const questionsFile = path.join(askHome, 'userData', 'questions.json')
+  fs.writeFileSync(path.join(meetingDirIn(askHome, MEETING_ID), 'audio.wav'), encodeWav(new Float32Array(SAMPLE_RATE * 30)))
+  fs.mkdirSync(secondDir, { recursive: true })
+  fs.writeFileSync(path.join(secondDir, 'resumo.md'), SECOND_MEETING_SUMMARY)
+  fs.writeFileSync(path.join(secondDir, 'transcricao.md'), SECOND_MEETING_TRANSCRIPT)
+  useFakeAiService(askHome, ai.url)
+  const libraryQuestion = 'O que ficou decidido sobre o orçamento e o contrato?'
+  ai.answer = (request) => {
+    const budgetRef = request.match(/<reuniao ref="(R\d+)" data="2026-01-15/)?.[1] ?? 'R1'
+    const contractRef = request.match(/<reuniao ref="(R\d+)" data="2026-01-18/)?.[1] ?? 'R2'
+    return `- O orçamento foi aprovado [${budgetRef} 00:12] e o contrato segue para assinatura [${contractRef}].`
+  }
+  try {
+    const asking = await launch(askHome)
+    try {
+      const window = await mainWindow(asking)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-log .ask-suggestions button').count(), 3)
+      assert.equal(await window.locator('#ask-all-clear').isHidden(), true)
+
+      ai.silent = true
+      await window.locator('#ask-all-input').fill(libraryQuestion)
+      await window.locator('#ask-all-input').press('Enter')
+      await window.locator('#ask-all-log .ask-waiting').waitFor()
+      assert.equal(await window.locator('#ask-all-input').isDisabled(), true)
+      await waitUntil(() => ai.questions.length > 0, 'the library question to reach the service')
+      await window.locator('#ask-all-cancel').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-input').inputValue(), libraryQuestion)
+      assert.equal(fs.existsSync(questionsFile), false)
+
+      ai.silent = false
+      await window.locator('#ask-all-send').click()
+      await window.locator('#ask-all-log h2').getByText(libraryQuestion).waitFor()
+      await window.locator('#ask-all-log li').getByText('O orçamento foi aprovado').waitFor()
+      assert.match(ai.questions[1], /<lista>/)
+      assert.match(ai.questions[1], /<reuniao ref="R1"/)
+      assert.match(ai.questions[1], /<reuniao ref="R2"/)
+      assert.equal(await window.locator('#ask-all-log .ask-sources .source-mark').count(), 2)
+
+      await window.locator('#ask-all-log li button.source-mark').first().click()
+      await window.locator('#view-meetings').waitFor({ state: 'visible' })
+      await window.locator('#panel-transcript .line.found').getByText('O orçamento foi aprovado.').waitFor()
+      assert.deepEqual(await window.evaluate("[document.querySelector('#player').currentTime >= 12, document.querySelector('#player').paused]"), [true, false])
+      await window.evaluate("document.querySelector('#player').pause()")
+
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log li button.source-mark').nth(1).click()
+      await window.locator('#view-meetings').waitFor({ state: 'visible' })
+      await window.locator('#title').getByText(SECOND_MEETING_TITLE).waitFor()
+      await window.locator('#panel-summary').waitFor({ state: 'visible' })
+
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-input').fill('E quem assina?')
+      await window.locator('#ask-all-input').press('Enter')
+      await window.locator('#ask-all-log .card').nth(1).waitFor()
+      assert.match(ai.questions[2], /<conversa>/)
+      assert.ok(ai.questions[2].includes(`(${MEETING_TITLE}, 00:12)`), ai.questions[2])
+      assert.deepEqual(errors, [])
+    } finally {
+      await asking.close()
+    }
+
+    fs.rmSync(secondDir, { recursive: true, force: true })
+    const nextStart = await launch(askHome)
+    try {
+      const window = await mainWindow(nextStart)
+      const errors: string[] = []
+      collectErrors(window, errors)
+      await window.locator('button[data-view="ask"]').click()
+      await window.locator('#ask-all-log .card').nth(1).waitFor()
+      await window.locator('#ask-all-log .source-mark.gone').getByText(SECOND_MEETING_TITLE).first().waitFor()
+
+      window.once('dialog', (dialog) => dialog.accept())
+      await window.locator('#ask-all-clear').click()
+      await window.locator('#ask-all-log .ask-suggestions').waitFor()
+      assert.equal(await window.locator('#ask-all-log h2').count(), 0)
+      assert.equal(await window.locator('#ask-all-clear').isHidden(), true)
+      assert.equal(fs.existsSync(questionsFile), false)
+      assert.deepEqual(errors, [])
     } finally {
       await nextStart.close()
     }
