@@ -61,6 +61,17 @@ function lastPosition(source: ByteSource, serial: number) {
   return undefined
 }
 
+const PRE_SKIP_AT = 10
+
+/** How long an Ogg Opus file plays, without reading more than its two ends. */
+export function oggSeconds(source: ByteSource) {
+  const first = pageAt(source, 0)
+  if (!first || codecOf(source, first)?.rate !== OPUS_RATE) return undefined
+  const preSkip = source.read(first.payloadAt + PRE_SKIP_AT, 2).readUInt16LE(0)
+  const position = lastPosition(source, first.serial)
+  return position === undefined ? undefined : Math.max(0, position - preSkip) / OPUS_RATE
+}
+
 export function oggPieces(source: ByteSource, pieceSeconds: number): PieceReader {
   const first = pageAt(source, 0)
   const codec = first && codecOf(source, first)

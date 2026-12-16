@@ -30,13 +30,14 @@ Cada lado tem seu `tsconfig` (`tsconfig.node.json` e `tsconfig.web.json`), entã
 - `processing/` transforma áudio em resumo, sem depender do Electron:
   - `pipeline.ts`: as três etapas e o que cada uma grava.
   - `transcribe.ts`, `transcribe-worker.ts`, `models.ts`, `wav.ts`: transcrição local e download dos modelos.
+  - `ogg-opus.ts`: grava os pacotes Opus num arquivo Ogg.
   - `speaker-labels.ts`: decide quem falou cada linha a partir da trilha de atividade.
   - `diarization.ts`, `participants.ts`: acham as vozes da gravação, cortam a linha em que a voz muda e dizem qual participante falou cada uma.
   - `voiceprints.ts`, `known-voices.ts`: medem a voz de cada participante e reconhecem as que o usuário já nomeou.
   - `llm.ts`, `anthropic.ts`: serviços de IA, com reserva e novas tentativas. `review-check.ts` recusa uma revisão que cortou ou inventou texto.
   - `summary-prompts.ts`: o que as escolhas do usuário acrescentam aos prompts (tipo de reunião, nomes e termos, instruções).
   - `ask.ts`: monta a pergunta sobre uma reunião e confere as marcações de tempo da resposta. `ask-library.ts`: escolhe as reuniões mais ligadas a uma pergunta sobre todas as reuniões e confere as citações de reunião e tempo.
-- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas da reunião), `library-questions.ts` (perguntas sobre todas as reuniões, guardadas na pasta do app), `meeting-moments.ts` (os momentos marcados durante a gravação), `meeting-speakers.ts` (mudar o nome de quem falou), `voice-memory.ts` (as vozes nomeadas, guardadas na pasta do app e nunca na de reuniões), `processing-mark.ts` (marca de processamento em andamento).
+- `meetings/` lê e escreve a pasta de reuniões: `meeting-files.ts` (nomes dos arquivos), `meeting-audio.ts` (qual arquivo de áudio vale e quanto dura), `audio-conversion.ts` (comprimir e descomprimir), `meeting-library.ts` (listar, buscar e reunir as tarefas), `meeting-import.ts` (importar de outra pasta), `meeting-document.ts` (a reunião como documento, para o PDF), `meeting-questions.ts` (perguntas e respostas da reunião), `library-questions.ts` (perguntas sobre todas as reuniões, guardadas na pasta do app), `meeting-moments.ts` (os momentos marcados durante a gravação), `meeting-speakers.ts` (mudar o nome de quem falou), `voice-memory.ts` (as vozes nomeadas, guardadas na pasta do app e nunca na de reuniões), `processing-mark.ts` (marca de processamento em andamento).
 - `import/` transforma um arquivo de áudio ou vídeo em reunião: corta o arquivo em pedaços que a janela decodifica (`pieces.ts` e um `*-pieces.ts` por formato) e grava o resultado (`import-session.ts`, `import-naming.ts`).
 - `diagnostics/` é o log sem o Electron: `logger.ts` (arquivo com rodízio), `sanitize.ts` (tira chaves e caminhos pessoais), `processing-log.ts`, `window-errors.ts`, `report.ts`.
 - `backup/` faz o backup no Google Drive: `backup.ts` (o que enviar e restaurar), `backup-service.ts` (quando), `drive.ts` e `google-auth.ts` (a API do Google).
@@ -80,13 +81,16 @@ Regras da tela principal:
 4. Uma etapa pronta não roda de novo: dá para retomar de onde parou. Se o app fechar no meio, a marca `processando.json` faz a próxima abertura continuar.
 5. A janela acompanha pelo evento `meeting:progress` e mostra o resultado.
 
+Depois de transcrita, a reunião tem o áudio comprimido. O processo principal escolhe a reunião e cuida dos arquivos (`app/audio-conversion-ipc.ts`, `meetings/audio-conversion.ts`); a janela codifica e decodifica, porque só o Chromium tem o codec (`meetings/audio-conversion.ts` na tela principal). O `audio.opus` só entra na pasta depois de decodificado e comparado com a gravação, e aí o WAV é apagado. Por isso, quando os dois existem, o WAV é o que sobra. Transcrever de novo traz o WAV de volta enquanto dura a transcrição. Só são comprimidas as reuniões listadas em `audio-to-compress.json`, na pasta de dados do app (`meetings/audio-to-compress.ts`): as que foram transcritas com a opção ligada nas configurações (`compress-audio.txt`) e as anteriores, depois que a pessoa pede (`meetings/compression.ts` na tela principal). Qualquer outra, como uma antiga restaurada do Drive, fica em WAV. Parar ou desligar a opção esvazia a lista.
+
 Um arquivo importado entra no passo 3: o `import/` grava o `audio.wav` e a reunião segue o mesmo caminho.
 
 Cada reunião é uma pasta em `Documentos/Free AI Note Taker/`, com o nome `AAAA-MM-DD HH-MM-SS`. Não há banco de dados: os arquivos são a fonte da verdade. Os nomes ficam todos em `FILES`, em `meetings/meeting-files.ts`:
 
 | Arquivo | O que guarda |
 | --- | --- |
-| `audio.wav` | A gravação, 16 kHz mono |
+| `audio.wav` | A gravação, 16 kHz mono, até ser transcrita |
+| `audio.opus` | A mesma gravação comprimida (Opus, 24 kbps), que fica no lugar do WAV |
 | `quem-falou.bin` | Trilha de atividade do microfone e do som do sistema |
 | `transcricao-bruta.md`, `transcricao.md` | A transcrição antes e depois da revisão |
 | `falantes.json` | Os nomes usados nas linhas, quando a transcrição diz quem falou |

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { FILES, MEETING_ID, readIfExists } from './meeting-files.ts'
 import { parseSummary, summaryPreview } from '../../shared/notes.ts'
-import { HEADER_BYTES, SAMPLE_RATE } from '../processing/wav.ts'
+import { audioSeconds, meetingAudio } from './meeting-audio.ts'
 import { t } from '../../shared/i18n.ts'
 import { foldText } from '../../shared/search.ts'
 import { parseSpeakerNames, withoutSpeaker } from '../../shared/speakers.ts'
@@ -19,8 +19,6 @@ export interface MeetingLibrary {
 }
 
 const MAX_MATCHES_PER_MEETING = 5
-
-export const audioSeconds = (file: string) => (fs.existsSync(file) ? (fs.statSync(file).size - HEADER_BYTES) / (SAMPLE_RATE * 2) : 0)
 
 export function readMeetingText(meetingDir: string): MeetingContent {
   const file = (name: string) => readIfExists(path.join(meetingDir, name))
@@ -43,7 +41,7 @@ export function createMeetingLibrary(notesDir: () => string, { hiddenIds = () =>
       id,
       title: readIfExists(file(FILES.title)) || parseSummary(summary).title,
       preview: summaryPreview(summary),
-      minutes: Math.max(1, Math.round(audioSeconds(file(FILES.audio)) / 60)),
+      minutes: Math.max(1, Math.round(audioSeconds(dirOf(id)) / 60)),
       hasSummary: summary !== undefined,
       locked: fs.existsSync(file(FILES.lock)),
     }
@@ -84,7 +82,7 @@ export function createMeetingLibrary(notesDir: () => string, { hiddenIds = () =>
     return list().flatMap(({ id, title }) => {
       const items = parseSummary(readIfExists(path.join(dirOf(id), FILES.summary))).sections.flatMap((section) => section.items)
       const found = items.flatMap((item) => (item.kind === 'task' ? [{ index: item.index, done: item.done, text: item.text }] : []))
-      return found.length ? [{ id, title, hasAudio: fs.existsSync(path.join(dirOf(id), FILES.audio)), tasks: found }] : []
+      return found.length ? [{ id, title, hasAudio: Boolean(meetingAudio(dirOf(id))), tasks: found }] : []
     })
   }
 

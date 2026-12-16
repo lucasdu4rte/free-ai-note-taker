@@ -89,6 +89,11 @@
       .search input { width: 100%; min-height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--group); }
       .search { display: flex; align-items: center; gap: 4px; }
       .search .icon-btn { flex-shrink: 0; margin-right: -4px; }
+      .list-card { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--group); font-size: 12px; line-height: 17px; }
+      .list-card h2 { font-size: 13px; line-height: 18px; font-weight: 600; }
+      .list-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+      .list-card .test-btn { padding: 0 11px; }
+      .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
       .list-pane.drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; background: var(--sel); }
       .import-progress { flex-shrink: 0; border-bottom: 1px solid var(--border); }
       .import-progress > span { overflow-wrap: anywhere; }
@@ -407,11 +412,23 @@
         </div>
       </nav>
 
+      <p id="compression-announcer" class="visually-hidden" role="status"></p>
       <div id="view-meetings" class="view">
         <div class="list-pane">
           <div class="search"><input type="search" id="search" placeholder="Buscar" aria-label="Buscar reuniões" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.label" /><button type="button" id="audio-import-open" class="icon-btn" aria-label="Importar áudio ou vídeo" title="Importar áudio ou vídeo" data-i18n-aria-label="audioImport.label" data-i18n-title="audioImport.label"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M12 12v6M9 15h6"></path></svg></button></div>
           <p id="search-status" class="visually-hidden" role="status"></p>
           <div id="meetings" class="list"></div>
+          <aside id="compression-card" class="list-card" aria-label="Reuniões ainda em WAV" data-i18n-aria-label="compression.label" hidden>
+            <h2 id="compression-title"></h2>
+            <p id="compression-text"></p>
+            <p id="compression-next" class="muted"><span data-i18n="compression.offerNext">As próximas são comprimidas sozinhas.</span> <button type="button" id="compression-settings" class="link-btn" data-i18n="compression.settings">Mudar nas configurações</button></p>
+            <div class="list-card-actions">
+              <button type="button" id="compression-start" class="test-btn primary-btn" data-i18n="compression.start">Comprimir</button>
+              <button type="button" id="compression-keep" class="test-btn" data-i18n="compression.keep">Manter em WAV</button>
+              <button type="button" id="compression-stop" class="test-btn" data-i18n="compression.stop">Parar</button>
+              <button type="button" id="compression-close" class="test-btn" data-i18n="compression.close">Fechar</button>
+            </div>
+          </aside>
         </div>
         <div class="detail">
           <p id="no-meeting" class="empty" data-i18n="meetings.empty">Nenhuma reunião ainda. Clique em Gravar quando a chamada começar.</p>
@@ -543,6 +560,8 @@
               <label class="setting"><span data-i18n="participants.label">Separar os participantes pela voz<small data-i18n="participants.hint">Com a transcrição local, cada pessoa do outro lado aparece como "Participante 1", "Participante 2", e você dá o nome de cada uma na transcrição. Baixa 46 MB na primeira vez e o processamento leva um pouco mais</small></span><input type="checkbox" id="tell-participants-apart" class="switch" role="switch" /></label>
               <label class="setting"><span data-i18n="voices.label">Reconhecer quem você já nomeou<small data-i18n="voices.hint">Guarda neste computador uma medida da voz dos participantes e, depois que você dá o nome de um deles, usa esse nome nas próximas reuniões. Não vai para o backup nem para os serviços de IA. Avise as pessoas: a voz identifica quem fala</small></span><input type="checkbox" id="recognize-voices" class="switch" role="switch" /></label>
               <div id="kept-voices-row" class="setting text-row" hidden><span data-i18n="voices.kept">Vozes guardadas<small id="kept-voices-hint"></small></span><button type="button" id="forget-all-voices" class="test-btn" data-i18n="voices.forgetAll">Esquecer todas</button><ul id="kept-voices" class="kept-voices" aria-label="Vozes guardadas" data-i18n-aria-label="voices.kept"></ul></div>
+              <label class="setting"><span data-i18n="compressAudio.label">Comprimir o áudio depois de transcrever<small data-i18n="compressAudio.hint">Vale para as próximas reuniões. Cada hora passa de ~115 MB para ~11 MB e a gravação original (WAV) é apagada</small></span><input type="checkbox" id="compress-audio" class="switch" role="switch" /></label>
+              <div id="compression-row" class="setting" hidden><span data-i18n="compression.label">Reuniões ainda em WAV<small id="compression-hint"></small></span><button type="button" id="compression-row-start" class="test-btn">Comprimir</button><button type="button" id="compression-row-stop" class="test-btn" data-i18n="compression.stop" hidden>Parar</button></div>
               <div id="output-row" class="setting" hidden><span data-i18n="output.label">Som do PC<small id="output-hint"></small></span><button type="button" id="open-sound-settings" class="test-btn" data-i18n="output.open">Abrir som do Windows</button></div>
             </div>
           </section>

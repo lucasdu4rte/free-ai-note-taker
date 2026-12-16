@@ -8,6 +8,7 @@ import { redrawDiagnostics } from './diagnostics.ts'
 import { $, api } from './dom.ts'
 import { errorText } from './format.ts'
 import { redrawAudioImport } from './import/audio-import.ts'
+import { redrawCompression } from './meetings/compression.ts'
 import { showMeeting } from './meetings/detail.ts'
 import { renderList } from './meetings/list.ts'
 import { refreshAudioDevices } from './recording/devices.ts'
@@ -68,6 +69,7 @@ function applyUiLanguage(locale: string) {
   redrawDiagnostics()
   redrawCli()
   redrawBackup()
+  redrawCompression()
   redrawAudioImport()
   renderProviderLabels(readSettings())
   renderRecordState()

@@ -7,6 +7,7 @@ import { $, api, el } from '../dom.ts'
 import { errorText, stepLabel } from '../format.ts'
 import { renderRecordState, showNotice } from '../recording/record-button.ts'
 import { isProcessing, runs, selectedMeeting, state } from '../state.ts'
+import { compressMeetings } from './audio-conversion.ts'
 import { refreshList, renderList } from './list.ts'
 import { renderLock } from './lock.ts'
 import { shown } from './shown-meeting.ts'
@@ -40,6 +41,7 @@ export async function processMeeting(id: string, from: Step) {
   } catch (error) {
     runs.set(id, { step: runs.get(id)!.step, error: errorText(error) })
   }
+  compressMeetings()
   renderRecordState()
   await refreshList()
   if (id === state.selectedId) await reopenMeeting(id)

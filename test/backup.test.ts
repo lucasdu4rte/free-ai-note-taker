@@ -147,6 +147,24 @@ test('entries rebuilt from Drive get the local size and time once their checksum
   }
 })
 
+test('a meeting compressed after it was sent has its WAV replaced on Drive, and a WAV beside the compressed file is never sent', async () => {
+  const { notesDir, meetingDir, drive, manifest } = setup()
+  await round(drive, notesDir, manifest)
+  fs.writeFileSync(path.join(meetingDir, 'audio.opus'), 'compressed')
+
+  await round(drive, notesDir, manifest)
+  assert.deepEqual(drive.namesIn(folderOf(drive, MEETING).id), ['audio.opus', 'resumo.md', 'transcricao.md'])
+
+  fs.rmSync(path.join(meetingDir, 'audio.wav'))
+  assert.deepEqual(await round(drive, notesDir, manifest), { meetings: 0, files: 0 })
+})
+
+test('with audio off, the compressed audio is not sent either', async () => {
+  const { notesDir, drive, manifest } = setup({ 'audio.opus': 'compressed' })
+  await round(drive, notesDir, manifest, { includeAudio: false })
+  assert.deepEqual(drive.namesIn(folderOf(drive, MEETING).id), ['resumo.md', 'transcricao.md'])
+})
+
 test('with audio off, audio.wav is neither sent nor removed', async () => {
   const { notesDir, drive, manifest } = setup()
   await round(drive, notesDir, manifest, { includeAudio: false })

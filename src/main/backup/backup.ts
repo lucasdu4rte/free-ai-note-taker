@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { parseSummary } from '../../shared/notes.ts'
 import type { BackupProgress, RestorableMeeting, RestoreResult } from '../../shared/types.ts'
 import { FILES, MEETING_ID } from '../processing/pipeline.ts'
-import { HEADER_BYTES, SAMPLE_RATE } from '../processing/wav.ts'
+import { audioSeconds, isAudioFile, isCompressed } from '../meetings/meeting-audio.ts'
 import type { AppProperties, Drive, DriveFile } from './drive.ts'
 
 export interface ManifestFile {
@@ -130,16 +130,18 @@ function md5Of(filePath: string) {
   return pipeline(fs.createReadStream(filePath), hash).then(() => hash.digest('hex'))
 }
 
-const textFilesFirst = (a: string, b: string) => Number(a === FILES.audio) - Number(b === FILES.audio)
+const textFilesFirst = (a: string, b: string) => Number(isAudioFile(a)) - Number(isAudioFile(b))
 
 export async function changedFiles(meetingDir: string, entry: Pick<ManifestEntry, 'files'> | undefined, { includeAudio }: { includeAudio: boolean }) {
   const known = entry?.files ?? {}
-  // The processing mark only means something on the computer that was processing the meeting.
+  // The processing mark only means something on the computer that was processing the meeting, and a WAV beside its
+  // compressed file is about to be deleted.
+  const isSpare = (name: string) => name === FILES.processing || (name === FILES.audio && isCompressed(meetingDir))
   const onDisk = fs
     .readdirSync(meetingDir, { withFileTypes: true })
-    .filter((item) => item.isFile() && item.name !== FILES.processing)
+    .filter((item) => item.isFile() && !isSpare(item.name))
     .map((item) => item.name)
-  const wanted = onDisk.filter((name) => includeAudio || name !== FILES.audio).sort(textFilesFirst)
+  const wanted = onDisk.filter((name) => includeAudio || !isAudioFile(name)).sort(textFilesFirst)
   const upload: string[] = []
   const md5s: Record<string, string | undefined> = {}
   for (const name of wanted) {
@@ -148,7 +150,7 @@ export async function changedFiles(meetingDir: string, entry: Pick<ManifestEntry
     upload.push(name)
     md5s[name] = md5
   }
-  const remove = Object.keys(known).filter((name) => !onDisk.includes(name) && (includeAudio || name !== FILES.audio))
+  const remove = Object.keys(known).filter((name) => !onDisk.includes(name) && (includeAudio || !isAudioFile(name)))
   return { upload, remove, md5s }
 }
 
@@ -180,8 +182,7 @@ function readIfExists(file: string) {
 
 function meetingProperties(id: string, dir: string): AppProperties {
   const title = readIfExists(path.join(dir, FILES.title))?.trim() || parseSummary(readIfExists(path.join(dir, FILES.summary))).title
-  const audio = path.join(dir, FILES.audio)
-  const seconds = fs.existsSync(audio) ? (fs.statSync(audio).size - HEADER_BYTES) / (SAMPLE_RATE * 2) : 0
+  const seconds = audioSeconds(dir)
   return {
     meetingId: id,
     complete: 'true',

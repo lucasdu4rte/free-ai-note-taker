@@ -105,6 +105,25 @@ const api: Api = {
     cancel: () => ipcRenderer.invoke('audio-import:cancel'),
   },
 
+  audioConversion: {
+    status: () => ipcRenderer.invoke('audio-compression:status'),
+    setEnabled: (enabled) => ipcRenderer.invoke('audio-compression:enabled-set', enabled),
+    compressWaiting: () => ipcRenderer.invoke('audio-compression:compress-waiting'),
+    keepWaiting: () => ipcRenderer.invoke('audio-compression:keep-waiting'),
+    stop: () => ipcRenderer.invoke('audio-compression:stop'),
+    nextToCompress: () => ipcRenderer.invoke('audio-compression:next'),
+    readSound: () => ipcRenderer.invoke('audio-compression:sound'),
+    writePackets: (packets) => ipcRenderer.invoke('audio-compression:packets', packets),
+    nextCompressedPart: () => ipcRenderer.invoke('audio-compression:part'),
+    finishCompression: (outcome) => ipcRenderer.invoke('audio-compression:finish', outcome),
+    compressionFailed: (id) => ipcRenderer.invoke('audio-compression:failed', id),
+    onExpansionWanted: on('audio-expansion:wanted'),
+    nextPartToExpand: (id) => ipcRenderer.invoke('audio-expansion:part', id),
+    writeExpanded: (id, samples) => ipcRenderer.invoke('audio-expansion:audio', id, samples),
+    finishExpansion: (id) => ipcRenderer.invoke('audio-expansion:finish', id),
+    expansionFailed: (id, reason) => ipcRenderer.send('audio-expansion:failed', id, reason),
+  },
+
   backup: {
     status: () => ipcRenderer.invoke('backup:status'),
     connect: () => ipcRenderer.invoke('backup:connect'),

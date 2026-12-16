@@ -197,6 +197,13 @@ const megabytes = (bytes: number) => `${(bytes / 1e6).toLocaleString(getLocale()
 
 export const downloadSize = megabytes
 
+/** For an estimate, where more digits would promise more than is known. */
+export function roughSize(bytes: number) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toLocaleString(getLocale(), { maximumFractionDigits: 1 })} GB`
+  const step = bytes >= 100e6 ? 10 : 1
+  return `${Math.max(1, Math.round(bytes / 1e6 / step) * step)} MB`
+}
+
 export function downloadProgressText({ transferred, total, bytesPerSecond }: DownloadProgress) {
   const left = Math.max(0, total - transferred)
   const parts = [t('progress.amount', { done: megabytes(transferred), total: megabytes(total) }), t('progress.left', { left: megabytes(left) })]
