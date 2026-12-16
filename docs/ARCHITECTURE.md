@@ -81,7 +81,7 @@ Regras da tela principal:
 4. Uma etapa pronta não roda de novo: dá para retomar de onde parou. Se o app fechar no meio, a marca `processando.json` faz a próxima abertura continuar.
 5. A janela acompanha pelo evento `meeting:progress` e mostra o resultado.
 
-Depois de transcrita, a reunião tem o áudio comprimido. O processo principal escolhe a reunião e cuida dos arquivos (`app/audio-conversion-ipc.ts`, `meetings/audio-conversion.ts`); a janela codifica e decodifica, porque só o Chromium tem o codec (`meetings/audio-conversion.ts` na tela principal). O `audio.opus` só entra na pasta depois de decodificado e comparado com a gravação, e aí o WAV é apagado. Por isso, quando os dois existem, o WAV é o que sobra. Transcrever de novo traz o WAV de volta enquanto dura a transcrição.
+Depois de transcrita, a reunião tem o áudio comprimido. O processo principal escolhe a reunião e cuida dos arquivos (`app/audio-conversion-ipc.ts`, `meetings/audio-conversion.ts`); a janela codifica e decodifica, porque só o Chromium tem o codec (`meetings/audio-conversion.ts` na tela principal). O `audio.opus` só entra na pasta depois de decodificado e comparado com a gravação, e aí o WAV é apagado. Por isso, quando os dois existem, o WAV é o que sobra. Transcrever de novo traz o WAV de volta enquanto dura a transcrição. A compressão pode ser desligada nas configurações (`compress-audio.txt`, na pasta de dados do app), o que também interrompe a que estiver em andamento.
 
 Um arquivo importado entra no passo 3: o `import/` grava o `audio.wav` e a reunião segue o mesmo caminho.
 

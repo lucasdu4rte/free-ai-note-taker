@@ -75,7 +75,10 @@ export interface AudioImportApi {
 
 /** The audio of the meetings, kept compressed. The window encodes and decodes; the files stay with the main process. */
 export interface AudioConversionApi {
-  /** Starts with the next meeting worth compressing and answers its id, or null when none is or the computer is busy. */
+  isEnabled: () => Promise<boolean>
+  /** Turning it off stops the meeting being compressed, which stays as it was. */
+  setEnabled: (enabled: boolean) => Promise<void>
+  /** Starts with the next meeting worth compressing and answers its id, or null when none is, the computer is busy or it is turned off. */
   nextToCompress: () => Promise<string | null>
   /** 16-bit samples, or null when the recording ended. */
   readSound: () => Promise<Uint8Array | null>

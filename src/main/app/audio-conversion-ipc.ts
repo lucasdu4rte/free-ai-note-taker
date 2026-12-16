@@ -1,10 +1,11 @@
 import { app, ipcMain } from 'electron'
 import fs from 'node:fs'
+import { t } from '../../shared/i18n.ts'
 import { audioSeconds, canCompress, hasSpareWav, lacksWav, removeWav } from '../meetings/meeting-audio.ts'
 import { removeAbandonedConversions, startCompression, startExpansion } from '../meetings/audio-conversion.ts'
-import { MEETING_ID } from '../meetings/meeting-files.ts'
+import { MEETING_ID, readIfExists } from '../meetings/meeting-files.ts'
 import { log } from './log.ts'
-import { meetingDir, notesDir } from './paths.ts'
+import { compressAudioFile, meetingDir, notesDir } from './paths.ts'
 import { isRecording } from './recording.ts'
 import { isAppClosing } from './windows.ts'
 import type { WebContents } from 'electron'
@@ -29,6 +30,7 @@ const expansions = new Map<string, ActiveExpansion>()
 const failedToCompress = new Set<string>()
 
 export const compressingId = () => compression?.id
+const compressesAudio = () => readIfExists(compressAudioFile())?.trim() !== 'false'
 
 /** Stops compressing a meeting, or whichever one is being compressed, and leaves its WAV in place. */
 export function stopCompressing(id = compression?.id) {
@@ -97,13 +99,20 @@ interface ConversionDependencies {
 }
 
 export function registerAudioConversionIpc({ meetingsInUse, requestBackup }: ConversionDependencies) {
+  ipcMain.handle('audio-compression:enabled', compressesAudio)
+  ipcMain.handle('audio-compression:enabled-set', (_event, enabled: boolean) => {
+    if (typeof enabled !== 'boolean') throw new Error(t('error.invalidCompressAudio'))
+    if (!enabled) stopCompressing()
+    fs.writeFileSync(compressAudioFile(), String(enabled))
+  })
+
   // One meeting at a time, and never beside a recording or a transcription, which need the processor more.
   ipcMain.handle('audio-compression:next', () => {
     // A window that was reloaded in the middle of a meeting never comes back for it.
     stopCompressing()
     if (isAppClosing() || isRecording() || meetingsInUse().size) return null
     removeSpareWavs()
-    return startNextCompression()
+    return compressesAudio() ? startNextCompression() : null
   })
 
   ipcMain.handle('audio-compression:sound', () => currentCompression().conversion.readSound() ?? null)

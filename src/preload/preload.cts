@@ -106,6 +106,8 @@ const api: Api = {
   },
 
   audioConversion: {
+    isEnabled: () => ipcRenderer.invoke('audio-compression:enabled'),
+    setEnabled: (enabled) => ipcRenderer.invoke('audio-compression:enabled-set', enabled),
     nextToCompress: () => ipcRenderer.invoke('audio-compression:next'),
     readSound: () => ipcRenderer.invoke('audio-compression:sound'),
     writePackets: (packets) => ipcRenderer.invoke('audio-compression:packets', packets),

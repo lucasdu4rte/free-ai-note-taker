@@ -809,6 +809,35 @@ test('compresses the audio of a transcribed meeting, which still plays from its 
   })
 })
 
+test('keeps the WAV while compressing is turned off in the settings, even of the meeting being compressed', async () => {
+  const folder = homeWithAudioToCompress()
+  const preference = path.join(folder, 'userData', 'compress-audio.txt')
+  fs.writeFileSync(preference, 'false')
+  const audioOf = (id: string) => fs.readdirSync(meetingDirIn(folder, id)).filter((name) => name.startsWith('audio.'))
+  const unfinished = () => fs.readdirSync(path.dirname(meetingDirIn(folder, COMPRESSED_ID))).filter((name) => name.startsWith('.audio-conversion-'))
+  await launchedIn(folder, async (window, startupErrors) => {
+    const audioConversion = (call: string) => window.evaluate(`window.api.audioConversion.${call}`)
+    await window.locator('button[data-view="settings"]').click()
+    await window.locator('button[data-page="recording"]').click()
+    const toggle = window.locator('#compress-audio')
+    assert.equal(await toggle.isChecked(), false)
+    assert.equal(await audioConversion('nextToCompress()'), null)
+
+    await audioConversion('setEnabled(true)')
+    assert.equal(await audioConversion('nextToCompress()'), COMPRESSED_ID)
+    assert.equal(unfinished().length, 1)
+    await audioConversion('setEnabled(false)')
+    await assert.rejects(audioConversion("finishCompression('checked')"), /No meeting is being compressed/)
+    assert.deepEqual([audioOf(COMPRESSED_ID), unfinished()], [['audio.wav'], []])
+
+    await toggle.check()
+    await waitUntil(() => audioOf(COMPRESSED_ID).join() === 'audio.opus', 'the meeting to be compressed once turned on')
+    await toggle.uncheck()
+    await waitUntil(() => fs.readFileSync(preference, 'utf8') === 'false', 'the choice to be saved')
+    assert.deepEqual(startupErrors, [])
+  })
+})
+
 const AUDIO_FIXTURES = path.join(ROOT, 'test', 'fixtures', 'audio')
 const MARCH_1_AT_9 = new Date(2026, 2, 1, 9, 0, 0)
 const BEEP_LEVEL = 0.1 * 0x7fff
