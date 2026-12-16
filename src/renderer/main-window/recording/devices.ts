@@ -1,3 +1,4 @@
+import { defaultDevice, headsetWarning, isDeviceAlias } from '../../../shared/audio-devices.ts'
 import { t } from '../../../shared/i18n.ts'
 import { syncCombobox } from '../combobox.ts'
 import { $, api } from '../dom.ts'
@@ -17,9 +18,9 @@ export function chosenMic() {
 }
 
 let knownDevices: MediaDeviceInfo[] | undefined
-const isDeviceAlias = (device: MediaDeviceInfo) => device.deviceId === 'default' || device.deviceId === 'communications'
+// A headset that drops and reconnects (Bluetooth does) is announced only the first time.
+const announcedDevices = new Set<string>()
 export const deviceName = (device: Pick<MediaDeviceInfo, 'label'> | undefined) => device?.label.replace(/^(Padrão|Default|Comunicações|Communications) - /, '') || t('device.other')
-const defaultDevice = (devices: MediaDeviceInfo[], kind: MediaDeviceKind) => devices.find((device) => device.kind === kind && device.deviceId === 'default')
 
 export async function refreshAudioDevices() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind !== 'videoinput')
@@ -51,20 +52,15 @@ function renderMicOptions(devices: MediaDeviceInfo[]) {
   syncCombobox(select)
 }
 
-// A headset only helps if it is what the app records from: the chosen (or default) mic and, on Windows, the default output.
 function warnAboutNewAudioDevice(devices: MediaDeviceInfo[]) {
-  const known = new Set(knownDevices!.map((device) => `${device.kind}:${device.deviceId}`))
-  const added = devices.filter((device) => !isDeviceAlias(device) && !known.has(`${device.kind}:${device.deviceId}`))
-  const output = added.find((device) => device.kind === 'audiooutput')
-  const mic = added.find((device) => device.kind === 'audioinput')
-  if (!output && !mic) return
-  const recordedMic = devices.find((device) => device.kind === 'audioinput' && device.deviceId === chosenMic()) ?? defaultDevice(devices, 'audioinput')
-  const recordedOutput = defaultDevice(devices, 'audiooutput')
+  const warning = headsetWarning({ before: knownDevices!, devices, chosenMicId: chosenMic(), followsDefaultOutput: systemAudioFollowsDefaultOutput, announced: announcedDevices })
+  if (!warning) return
+  warning.announced.forEach((key) => announcedDevices.add(key))
   const problems: string[] = []
-  if (systemAudioFollowsDefaultOutput && output && recordedOutput?.groupId !== output.groupId) problems.push(t('device.outputElsewhere', { device: deviceName(recordedOutput) }))
-  if (mic && recordedMic?.groupId !== mic.groupId) problems.push(t('device.micElsewhere', { device: deviceName(recordedMic) }))
+  if (warning.outputElsewhere) problems.push(t('device.outputElsewhere', { device: deviceName(warning.outputElsewhere) }))
+  if (warning.micElsewhere) problems.push(t('device.micElsewhere', { device: deviceName(warning.micElsewhere) }))
   const body = problems.length ? problems.join(' ') : t('device.alreadyUsed')
-  const notification = new Notification(t('device.connected', { device: deviceName(output ?? mic) }), { body })
+  const notification = new Notification(t('device.connected', { device: deviceName(warning.headset) }), { body })
   notification.onclick = () => api.overlay.openSettings()
 }
 
