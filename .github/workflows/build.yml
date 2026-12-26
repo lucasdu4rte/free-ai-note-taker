@@ -67,11 +67,15 @@ jobs:
       - run: npm run test:e2e:packaged
         env:
           E2E_EXECUTABLE: ${{ github.workspace }}/dist/mac-arm64/Free AI Note Taker.app/Contents/MacOS/Free AI Note Taker
-      # Only the .dmg: without latest-mac.yml the Mac app sends users to the release page instead of auto-updating.
+      # The Mac app never reads latest-mac.yml (it checks the releases API), but update checkers such as Vorssaint
+      # read it through the app's app-update.yml and report the check as incomplete when the release lacks it.
       - uses: actions/upload-artifact@v4
         with:
           name: free-ai-note-taker-macos
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.blockmap
+            dist/latest-mac.yml
 
   release:
     if: startsWith(github.ref, 'refs/tags/')

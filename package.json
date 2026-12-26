@@ -40,6 +40,9 @@
       "perMachine": false,
       "artifactName": "Free-AI-Note-Taker-Setup-${version}.${ext}"
     },
+    "dmg": {
+      "artifactName": "Free-AI-Note-Taker-${version}-${arch}.${ext}"
+    },
     "mac": {
       "target": "dmg",
       "identity": "-",
